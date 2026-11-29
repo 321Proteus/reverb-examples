@@ -1,2 +1,107 @@
 # reverb-examples
-Example plugins to explore the functionality of the REverb plugin toolkit
+
+Example plugins to explore the functionality of the
+[REverb](https://github.com/321Proteus/reverb) plugin toolkit.
+
+There is one effect and one instrument per plugin format. Each is small,
+written straight against its SDK, and built for macOS (universal
+x86_64 + arm64), Windows x64 and Linux x86_64. That gives REverb's VST2, VST3
+and CLAP analysis 18 known binaries to work on.
+
+| Format | Effect | Instrument |
+|---|---|---|
+| VST2 | **Fuzz**: asymmetric tanh fuzz with tone filter<br>Drive, Tone, Level | **Buzz**: mono PolyBLEP saw/pulse synth<br>Pulse, Release, Level |
+| VST3 | **Crush**: bitcrusher with sample-rate reducer<br>Bits, Downsample, Mix | **Brush**: 8-voice filtered-noise pad<br>Color, Attack, Release |
+| CLAP | **Tremble**: tremolo, sine to square<br>Rate, Depth, Shape | **Treble**: 8-voice 2-operator FM bell<br>Ratio, Index, Decay |
+
+| | | |
+|---|---|---|
+| ![Fuzz](assets/fuzz.png) | ![Crush](assets/crush.png) | ![Tremble](assets/tremble.png) |
+| ![Buzz](assets/buzz.png) | ![Brush](assets/brush.png) | ![Treble](assets/treble.png) |
+
+## What each example exercises
+
+- **VST2** (Fuzz, Buzz)
+  - Built on the SDK's `AudioEffectX` classes, so the `AEffect` is created in
+    the SDK constructor and the plugin class is found through RTTI.
+  - Exports `VSTPluginMain`, plus `main_macho` on macOS and a `main` alias on
+    Windows.
+  - Dispatcher: name, vendor and product strings, category, vendor version and
+    `canDo` strings.
+  - Flags: HasEditor, CanReplacing, CanDoubleReplacing and ProgramChunks
+    (state as a chunk), plus IsSynth and MIDI events for Buzz.
+- **VST3** (Crush, Brush)
+  - Each plugin has a separate processor and controller, so every factory
+    registers two classes through `BEGIN_FACTORY_DEF` / `DEF_CLASS2`.
+  - Processor state is mirrored into the controller.
+  - `IPlugView` for NSView, HWND and X11, with `IRunLoop` on Linux.
+  - Brush has an event input bus.
+- **CLAP** (Tremble, Treble)
+  - Plain C++ against the headers.
+  - A file-backed `clap_entry` and a `strcmp`-based `get_factory`.
+  - One static descriptor with its features.
+  - Extensions: `audio-ports`, `params`, `state`, `latency` (Tremble),
+    `note-ports` (Treble), `gui`, `timer-support`, and `posix-fd-support` on
+    Linux.
+
+All six share one GUI library (`common/ui`). A small software renderer draws a
+themed panel with rotary knobs into a pixel buffer, and a thin backend per OS
+(Cocoa, Win32, X11) shows it in the host's window. Each pair has its own
+theme.
+
+## Building
+
+The SDKs are not included. Point `RVX_SDK_ROOT` at a directory holding
+`vstsdk2.4/`, `vst3sdk/` (3.6.8; the `cmake/` and `vstgui4/` submodules are
+not needed) and `clap/` (1.2.x). The default is `~/Downloads/rv_sdks`.
+
+| Platform | Command | Needs |
+|---|---|---|
+| macOS | `tools/build-mac.sh` | Xcode Command Line Tools, CMake 3.25+, Ninja |
+| Windows (cross) | `tools/build-win.sh` | LLVM (`clang-cl`, `lld-link`, `llvm-rc`) and an [xwin](https://github.com/Jake-Shadle/xwin) splat in `~/xwin` (`XWIN_DIR`) |
+| Linux (Docker) | `tools/build-linux.sh` | Docker. The image extends REverb's `tools/tilgen/Dockerfile` (Debian 12, GCC 12, X11 headers) and is found through `REVERB_DIR` (default `~/Desktop/reverb`) |
+
+Plugins land in `build/<platform>/out/<format>/`:
+
+| Format | macOS | Windows | Linux |
+|---|---|---|---|
+| VST2 | `Fuzz.vst` bundle | `Fuzz.dll` | `Fuzz.so` |
+| VST3 | `Crush.vst3/Contents/MacOS/Crush` | `Crush.vst3/Contents/x86_64-win/Crush.vst3` | `Crush.vst3/Contents/x86_64-linux/Crush.so` |
+| CLAP | `Tremble.clap` bundle | `Tremble.clap` | `Tremble.clap` |
+
+Stripped copies go to `build/<platform>/stripped/` (turn off with
+`-DRVX_STRIPPED_COPIES=OFF`). The normal builds keep their symbols, which IDA
+shows instead of REverb's own labels (`vst2_dispatcher`,
+`vst3_createInstance_Crush`, `clap_plugin__process`, ...). Open the stripped
+copies to see REverb's naming.
+
+`RVX_BUILD=<dir>` and `RVX_TARGETS="rvx_fuzz rvx_buzz"` select the build
+directory and the targets for each script.
+
+## Testing
+
+`tools/smoke-test.sh mac` and `tools/smoke-test.sh linux` load each plugin in
+REverb's minihost. The minihost processes 200 blocks of a test signal (notes
+for the instruments) and unloads the plugin. On Linux the minihost is
+compiled in the container from `$REVERB_DIR/src`. The editors are not opened.
+
+To see the static analysis, open a binary from `out/` or `stripped/` in IDA
+with REverb installed. For mac arm64, open the slice
+(`lipo -thin arm64 Fuzz.vst/Contents/MacOS/Fuzz -output Fuzz-arm64`).
+
+## Layout
+
+```
+cmake/                 rvx_add_plugin(), Info.plist template, xwin toolchain
+common/ui/             shared editor: software canvas, pixel font, Cocoa/Win32/X11 views
+common/dsp/            small DSP helpers
+vst2/  vst3/  clap/    the plugins, with their format glue in <format>/common
+docker/  tools/        Linux image, build and smoke-test scripts
+assets/                editor screenshots (rvx_ui_preview)
+```
+
+The `assets/` images come from `build/mac/common/rvx_ui_preview <dir>`, which
+renders every editor offscreen.
+
+Code style follows REverb: `.clang-format` (clang-format 23, checked in CI),
+`.clangd` reading `build/mac/compile_commands.json`, and Doxygen comments.
