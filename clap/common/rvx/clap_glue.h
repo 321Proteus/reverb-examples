@@ -287,10 +287,10 @@ struct gui_ctl_t {
 	clap_id timer_id = CLAP_INVALID_ID;
 	int fd = -1;
 
-	bool create(const ui::editor_desc_t& desc, ui::listener_t& listener,
+	bool create(const ui::editor_spec_t& spec, ui::listener_t& listener,
 		const clap_host_t* h) {
 		host = h;
-		editor.reset(new ui::editor_t(desc, listener));
+		editor.reset(new ui::editor_t(spec, listener));
 		auto* t = static_cast<const clap_host_timer_support_t*>(
 			host->get_extension(host, CLAP_EXT_TIMER_SUPPORT));
 		if (t && t->register_timer) t->register_timer(host, 30, &timer_id);

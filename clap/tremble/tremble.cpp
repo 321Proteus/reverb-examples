@@ -11,6 +11,8 @@
 #include "rvx/dsp.h"
 #include "rvx/ui.h"
 
+RVX_DECLARE_EDITOR_SPEC(tremble);
+
 namespace rvx::tremble {
 
 enum param_id_t : clap_id { p_rate, p_depth, p_shape, p_count };
@@ -20,9 +22,6 @@ static const clap::param_def_t param_defs[p_count] = {
 	{ "Depth", "%.0f %%", 0.0, 100.0, 60.0 },
 	{ "Shape", "%.0f %%", 0.0, 100.0, 0.0 },
 };
-
-static const char* const labels[p_count] = { "RATE", "DEPTH", "SHAPE" };
-static const float default_norm[p_count] = { 0.1f, 0.6f, 0.f };
 
 static const char* const features[] = { CLAP_PLUGIN_FEATURE_AUDIO_EFFECT,
 	CLAP_PLUGIN_FEATURE_TREMOLO, CLAP_PLUGIN_FEATURE_STEREO, nullptr };
@@ -254,10 +253,9 @@ static bool gui_create(
 	const clap_plugin_t* p, const char* api, bool is_floating) {
 	plugin_t* t = self(p);
 	if (!clap::gui_api_supported(api, is_floating)) return false;
-	static const ui::editor_desc_t desc = { "TREMBLE", "CLAP EFFECT",
-		ui::theme_magenta, p_count, labels, default_norm };
 	t->gui.destroy();
-	if (!t->gui.create(desc, t->listener, t->host)) return false;
+	if (!t->gui.create(rvx_editor_spec_tremble(), t->listener, t->host))
+		return false;
 	for (std::size_t i = 0; i < p_count; ++i)
 		t->params.host_dirty[i].store(true);
 	return true;
@@ -274,8 +272,8 @@ static bool gui_set_scale(const clap_plugin_t* p, double scale) {
 /** @brief gui.get_size. */
 static bool gui_get_size(
 	const clap_plugin_t* p, std::uint32_t* width, std::uint32_t* height) {
-	*width = ui::editor_t::width;
-	*height = ui::editor_t::height;
+	*width = rvx_editor_spec_tremble().skin.width();
+	*height = rvx_editor_spec_tremble().skin.height();
 	return true;
 }
 
@@ -291,8 +289,8 @@ static bool gui_get_resize_hints(
 /** @brief gui.adjust_size. */
 static bool gui_adjust_size(
 	const clap_plugin_t* p, std::uint32_t* width, std::uint32_t* height) {
-	*width = ui::editor_t::width;
-	*height = ui::editor_t::height;
+	*width = rvx_editor_spec_tremble().skin.width();
+	*height = rvx_editor_spec_tremble().skin.height();
 	return true;
 }
 
