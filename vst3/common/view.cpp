@@ -48,17 +48,24 @@ UINT_PTR g_win_timer = 0;
 } // namespace
 
 editor_view_t::editor_view_t(
-	controller_base_t* c, const rvx::ui::editor_desc_t& desc)
-	: controller(c), editor(desc, *this), num_params(desc.num_params) {
-	for (int i = 0; i < desc.num_params; ++i)
+	controller_base_t* c, const rvx::ui::editor_spec_t& spec)
+	: controller(c), editor(spec, *this), num_params(spec.num_params) {
+	for (int i = 0; i < spec.num_params; ++i)
 		editor.set_param(i, (float)controller->getParamNormalized((ParamID)i));
 	controller->add_view(this);
 }
 
 editor_view_t::~editor_view_t() {
-	stop_timer();
-	editor.detach();
+	close();
 	controller->remove_view(this);
+}
+
+/** @brief Stops ticking and destroys the child view (releasing held keys). */
+void editor_view_t::close() {
+	stop_timer();
+	if (!editor.attached()) return;
+	editor.detach();
+	controller->on_editor_closed();
 }
 
 void editor_view_t::set_param(int index, float normalized) {
@@ -81,14 +88,13 @@ tresult PLUGIN_API editor_view_t::attached(void* parent, FIDString type) {
 }
 
 tresult PLUGIN_API editor_view_t::removed() {
-	stop_timer();
-	editor.detach();
+	close();
 	return kResultOk;
 }
 
 tresult PLUGIN_API editor_view_t::getSize(ViewRect* size) {
 	if (!size) return kInvalidArgument;
-	*size = ViewRect(0, 0, rvx::ui::editor_t::width, rvx::ui::editor_t::height);
+	*size = ViewRect(0, 0, editor.width(), editor.height());
 	return kResultOk;
 }
 
@@ -96,9 +102,8 @@ tresult PLUGIN_API editor_view_t::onSize(ViewRect*) { return kResultOk; }
 
 tresult PLUGIN_API editor_view_t::checkSizeConstraint(ViewRect* rect) {
 	if (!rect) return kInvalidArgument;
-	*rect =
-		ViewRect(rect->left, rect->top, rect->left + rvx::ui::editor_t::width,
-			rect->top + rvx::ui::editor_t::height);
+	*rect = ViewRect(rect->left, rect->top, rect->left + editor.width(),
+		rect->top + editor.height());
 	return kResultOk;
 }
 
@@ -118,6 +123,12 @@ void editor_view_t::perform_edit(int index, float normalized) {
 }
 
 void editor_view_t::end_edit(int index) { controller->endEdit((ParamID)index); }
+
+void editor_view_t::note_on(int key, float velocity) {
+	controller->on_note(key, velocity, true);
+}
+
+void editor_view_t::note_off(int key) { controller->on_note(key, 0.f, false); }
 
 void editor_view_t::format_value(
 	int index, float normalized, char* out, std::size_t size) {

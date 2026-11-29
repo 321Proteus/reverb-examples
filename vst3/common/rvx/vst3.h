@@ -76,10 +76,10 @@ class editor_view_t : public Steinberg::FObject,
 #endif
 					  private rvx::ui::listener_t {
 public:
-	/** @brief Creates a view whose knob i drives parameter id i of
+	/** @brief Creates a view whose param i drives parameter id i of
 	 * `controller`. */
 	editor_view_t(
-		controller_base_t* controller, const rvx::ui::editor_desc_t& desc);
+		controller_base_t* controller, const rvx::ui::editor_spec_t& spec);
 	~editor_view_t() override;
 
 	/** @brief Host-side parameter change forwarded to the editor. */
@@ -143,7 +143,10 @@ private:
 	void end_edit(int index) override;
 	void format_value(
 		int index, float normalized, char* out, std::size_t size) override;
+	void note_on(int key, float velocity) override;
+	void note_off(int key) override;
 
+	void close();
 	void start_timer();
 	void stop_timer();
 
@@ -160,8 +163,17 @@ class controller_base_t : public Steinberg::Vst::EditControllerEx1 {
 public:
 	~controller_base_t() override;
 
-	/** @brief Editor description of the concrete plugin. */
-	virtual const rvx::ui::editor_desc_t& editor_desc() const = 0;
+	/** @brief Editor spec of the concrete plugin (from its skin.cpp). */
+	virtual const rvx::ui::editor_spec_t& editor_spec() const = 0;
+	/** @brief A keyboard control key went down (on) or up (UI thread). */
+	virtual void on_note(int key, float velocity, bool on) {}
+	/** @brief The editor was closed (release anything it was holding). */
+	virtual void on_editor_closed() {}
+
+	/** @brief Value text from the skin's format function when it has one. */
+	Steinberg::tresult PLUGIN_API getParamStringByValue(
+		Steinberg::Vst::ParamID tag, Steinberg::Vst::ParamValue value,
+		Steinberg::Vst::String128 string) SMTG_OVERRIDE;
 
 	Steinberg::IPlugView* PLUGIN_API createView(
 		Steinberg::FIDString name) SMTG_OVERRIDE;

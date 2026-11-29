@@ -111,7 +111,7 @@ public:
 		Steinberg::FUnknown* context) SMTG_OVERRIDE;
 	Steinberg::tresult PLUGIN_API setComponentState(
 		Steinberg::IBStream* state) SMTG_OVERRIDE;
-	const rvx::ui::editor_desc_t& editor_desc() const override;
+	const rvx::ui::editor_spec_t& editor_spec() const override;
 };
 
 } // namespace rvx::crush

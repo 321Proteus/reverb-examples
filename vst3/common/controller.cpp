@@ -40,8 +40,23 @@ void controller_base_t::remove_view(editor_view_t* v) {
 
 IPlugView* PLUGIN_API controller_base_t::createView(FIDString name) {
 	if (name && std::strcmp(name, ViewType::kEditor) == 0)
-		return new editor_view_t(this, editor_desc());
+		return new editor_view_t(this, editor_spec());
 	return nullptr;
+}
+
+tresult PLUGIN_API controller_base_t::getParamStringByValue(
+	ParamID tag, ParamValue value, String128 string) {
+	const rvx::ui::editor_spec_t& spec = editor_spec();
+	if (tag < (ParamID)spec.num_params && spec.params[tag].format) {
+		char text[128] = {};
+		spec.params[tag].format((float)value, text, sizeof(text));
+		std::size_t n = 0;
+		for (; n < 127 && text[n]; ++n)
+			string[n] = (TChar)(unsigned char)text[n];
+		string[n] = 0;
+		return kResultTrue;
+	}
+	return EditControllerEx1::getParamStringByValue(tag, value, string);
 }
 
 tresult PLUGIN_API controller_base_t::setParamNormalized(

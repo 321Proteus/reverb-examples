@@ -1,7 +1,9 @@
 /**
  * @file brush.cpp
- * @brief Brush (VST3 instrument): polyphonic soft pad from band-passed noise,
- * plus the plugin factory and module entry hooks.
+ * @brief Brush (VST3 instrument): polyphonic oscillator pad (sine, PolyBLEP
+ * square and saw through a low-pass), an editor keyboard fed through the
+ * controller-to-processor connection, plus the plugin factory and module
+ * entry hooks.
  */
 #include "brush.h"
 
@@ -10,16 +12,51 @@
 #include <cmath>
 #include <cstring>
 
+RVX_DECLARE_EDITOR_SPEC(brush);
+
 using namespace Steinberg;
 using namespace Steinberg::Vst;
 
 namespace rvx::brush {
 
+namespace {
+
+/** Band-limiting correction for a discontinuity at phase 0 (t in 0..1). */
+float poly_blep(float t, float dt) {
+	if (t < dt) {
+		t /= dt;
+		return t + t - t * t - 1.f;
+	}
+	if (t > 1.f - dt) {
+		t = (t - 1.f) / dt;
+		return t * t + t + t + 1.f;
+	}
+	return 0.f;
+}
+
+} // namespace
+
+bool note_queue_t::push(const ui_note_t& n) {
+	const unsigned h = head.load(std::memory_order_relaxed);
+	if (h - tail.load(std::memory_order_acquire) >= capacity) return false;
+	items[h & (capacity - 1)] = n;
+	head.store(h + 1, std::memory_order_release);
+	return true;
+}
+
+bool note_queue_t::pop(ui_note_t& n) {
+	const unsigned t = tail.load(std::memory_order_relaxed);
+	if (t == head.load(std::memory_order_acquire)) return false;
+	n = items[t & (capacity - 1)];
+	tail.store(t + 1, std::memory_order_release);
+	return true;
+}
+
 bool params_t::save(IBStream* s) const {
 	return rvx::vst3::write_pod(s, state_magic) &&
 		   rvx::vst3::write_pod(s, state_version) &&
-		   rvx::vst3::write_pod(s, color) && rvx::vst3::write_pod(s, attack) &&
-		   rvx::vst3::write_pod(s, release);
+		   rvx::vst3::write_pod(s, wave) && rvx::vst3::write_pod(s, tone) &&
+		   rvx::vst3::write_pod(s, attack) && rvx::vst3::write_pod(s, release);
 }
 
 bool params_t::load(IBStream* s) {
@@ -29,10 +66,21 @@ bool params_t::load(IBStream* s) {
 		!rvx::vst3::read_pod(s, version) || version < 1 ||
 		version > state_version)
 		return false;
-	if (!rvx::vst3::read_pod(s, p.color) || !rvx::vst3::read_pod(s, p.attack) ||
-		!rvx::vst3::read_pod(s, p.release))
+	if (version == 1) {
+		// The noise pad stored color, attack, release: color becomes tone.
+		if (!rvx::vst3::read_pod(s, p.tone) ||
+			!rvx::vst3::read_pod(s, p.attack) ||
+			!rvx::vst3::read_pod(s, p.release))
+			return false;
+	} else if (!rvx::vst3::read_pod(s, p.wave) ||
+			   !rvx::vst3::read_pod(s, p.tone) ||
+			   !rvx::vst3::read_pod(s, p.attack) ||
+			   !rvx::vst3::read_pod(s, p.release))
 		return false;
-	p.color = rvx::dsp::clamp(p.color, 0.f, 1.f);
+	// Written by hand or by an older build: keep everything in range, and
+	// snap the discrete Wave value to one of its steps.
+	p.wave = (float)wave_of(p.wave) / (float)(wave_count - 1);
+	p.tone = rvx::dsp::clamp(p.tone, 0.f, 1.f);
 	p.attack = rvx::dsp::clamp(p.attack, 0.f, 1.f);
 	p.release = rvx::dsp::clamp(p.release, 0.f, 1.f);
 	*this = p;
@@ -41,9 +89,6 @@ bool params_t::load(IBStream* s) {
 
 processor_t::processor_t() {
 	setControllerClass(FUID(RVX_BRUSH_CONTROLLER_UID));
-	for (int i = 0; i < num_voices; ++i)
-		voices[i].noise.state =
-			0x9E3779B9u + 0x01000193u * (std::uint32_t)(i + 1);
 }
 
 tresult PLUGIN_API processor_t::initialize(FUnknown* context) {
@@ -72,10 +117,16 @@ tresult PLUGIN_API processor_t::setupProcessing(ProcessSetup& setup) {
 }
 
 tresult PLUGIN_API processor_t::setActive(TBool state) {
-	if (state)
-		for (voice_t& v : voices)
-			v.note = -1, v.env.stage = rvx::dsp::ar_env_t::idle,
-			v.env.level = 0.f, v.ic1 = v.ic2 = 0.f;
+	if (state) {
+		for (voice_t& v : voices) {
+			v.note = -1;
+			v.env.stage = rvx::dsp::ar_env_t::idle;
+			v.env.level = 0.f;
+			v.ic1 = v.ic2 = 0.f;
+		}
+		ui_note_t discard;
+		while (queue.pop(discard)) {}
+	}
 	return AudioEffect::setActive(state);
 }
 
@@ -91,30 +142,52 @@ tresult PLUGIN_API processor_t::getState(IBStream* state) {
 	return params.save(state) ? kResultOk : kResultFalse;
 }
 
-/** @brief Pushes envelope times and filter resonance into every voice. */
-void processor_t::update_voices() {
+tresult PLUGIN_API processor_t::notify(IMessage* message) {
+	if (!message) return kInvalidArgument;
+	const char* id = message->getMessageID();
+	if (!id || std::strcmp(id, note_message_id) != 0)
+		return AudioEffect::notify(message);
+	IAttributeList* a = message->getAttributes();
+	int64 key = 0, on = 0;
+	double velocity = 0.;
+	if (!a || a->getInt("key", key) != kResultOk ||
+		a->getInt("on", on) != kResultOk)
+		return kResultFalse;
+	a->getFloat("velocity", velocity);
+	if (key != all_keys_off && (key < 0 || key > 127)) return kResultFalse;
+	ui_note_t n;
+	n.key = (int)key;
+	n.on = on != 0;
+	n.velocity = rvx::dsp::clamp((float)velocity, 0.f, 1.f);
+	return queue.push(n) ? kResultOk : kResultFalse;
+}
+
+/** @brief Envelope times, oscillator step and filter of one voice. */
+void processor_t::tune_voice(voice_t& v) const {
 	const float a = (float)rvx::vst3::log_plain(
 						params.attack, min_attack_ms, max_attack_ms) *
 					0.001f;
 	const float r = (float)rvx::vst3::log_plain(
 						params.release, min_release_ms, max_release_ms) *
 					0.001f;
-	// Color: damped and breathy at 0, ringing and bright at 1.
-	const float q = 1.5f + params.color * params.color * 60.f;
-	for (voice_t& v : voices) {
-		v.env.set(sample_rate, a, r);
-		v.k = 1.f / q;
-		if (v.note >= 0) {
-			const float hz = rvx::dsp::note_to_hz((float)v.note);
-			v.g = std::tan(rvx::dsp::pi *
-						   rvx::dsp::clamp(hz / sample_rate, 0.0005f, 0.45f));
-			// Level compensation: narrower band needs more gain for equal
-			// loudness.
-			const float fraction = rvx::dsp::clamp(
-				rvx::dsp::pi * hz * v.k / sample_rate, 0.0005f, 1.f);
-			v.norm = 0.2f * std::sqrt(3.f / fraction);
-		}
-	}
+	v.env.set(sample_rate, a, r);
+	if (v.note < 0) return;
+	const float hz = rvx::dsp::note_to_hz((float)v.note);
+	v.dt = rvx::dsp::clamp(hz / sample_rate, 0.0001f, 0.45f);
+	// Tone sweeps the cutoff from just above the pitch (nearly a sine) up to
+	// five octaves over it; harder keys open it a little further.
+	const float open =
+		rvx::dsp::clamp(params.tone + 0.15f * v.velocity, 0.f, 1.f);
+	float fc = hz * 1.5f * std::pow(32.f, open);
+	fc = rvx::dsp::clamp(fc, 20.f, std::fmin(0.42f * sample_rate, 18000.f));
+	v.g = std::tan(rvx::dsp::pi * fc / sample_rate);
+	v.k = 1.f / 0.85f;
+}
+
+/** @brief Re-tunes every voice after a parameter or sample rate change. */
+void processor_t::update_voices() {
+	for (voice_t& v : voices)
+		tune_voice(v);
 }
 
 void processor_t::note_on(int channel, int note, float velocity) {
@@ -131,15 +204,17 @@ void processor_t::note_on(int channel, int note, float velocity) {
 	pick->note = note;
 	pick->channel = channel;
 	pick->age = ++next_age;
+	pick->velocity = velocity;
 	pick->gain = 0.25f + 0.75f * velocity;
+	pick->phase = 0.f;
 	pick->ic1 = pick->ic2 = 0.f;
 	const float pan =
-		(float)((note * 7) % 12) / 11.f; // spread notes across the field
+		(float)((note * 7) % 12) / 11.f; // spread across the field
 	pick->pan_l = std::cos(pan * rvx::dsp::pi * 0.5f);
 	pick->pan_r = std::sin(pan * rvx::dsp::pi * 0.5f);
 	pick->env.level = 0.f;
 	pick->env.gate_on();
-	update_voices();
+	tune_voice(*pick);
 }
 
 void processor_t::note_off(int channel, int note) {
@@ -160,6 +235,23 @@ void processor_t::handle_event(const Event& e) {
 	}
 }
 
+/** @brief Applies the editor's key events queued since the last block. */
+void processor_t::drain_queue() {
+	ui_note_t n;
+	while (queue.pop(n)) {
+		if (n.key == all_keys_off) {
+			for (voice_t& v : voices)
+				if (v.channel == ui_channel && v.note >= 0 &&
+					v.env.stage != rvx::dsp::ar_env_t::release)
+					v.env.gate_off();
+		} else if (n.on) {
+			note_on(ui_channel, n.key, n.velocity > 0.f ? n.velocity : 0.8f);
+		} else {
+			note_off(ui_channel, n.key);
+		}
+	}
+}
+
 bool processor_t::any_active() const {
 	for (const voice_t& v : voices)
 		if (v.env.active()) return true;
@@ -168,22 +260,38 @@ bool processor_t::any_active() const {
 
 /** @brief Adds `count` samples of every sounding voice to the buffers. */
 void processor_t::render(float* left, float* right, int32 count) {
+	const int shape = wave_of(params.wave);
 	for (voice_t& v : voices) {
 		if (!v.env.active()) {
 			v.note = -1;
 			continue;
 		}
 		const float a1 = 1.f / (1.f + v.g * (v.g + v.k));
-		const float amp = v.gain * v.norm * 0.06f;
+		const float amp = v.gain * 0.22f;
 		for (int32 i = 0; i < count; ++i) {
-			// Topology-preserving state-variable filter, band-pass tap.
-			const float x = v.noise.next();
+			const float p = v.phase;
+			float x;
+			if (shape == wave_sine) {
+				x = std::sin(2.f * rvx::dsp::pi * p);
+			} else if (shape == wave_square) {
+				float p2 = p + 0.5f;
+				if (p2 >= 1.f) p2 -= 1.f;
+				x = (p < 0.5f ? 0.7f : -0.7f) +
+					0.7f * (poly_blep(p, v.dt) - poly_blep(p2, v.dt));
+			} else {
+				x = 2.f * p - 1.f - poly_blep(p, v.dt);
+			}
+			v.phase += v.dt;
+			if (v.phase >= 1.f) v.phase -= 1.f;
+
+			// Topology-preserving state-variable filter, low-pass tap.
 			const float hp = (x - (v.g + v.k) * v.ic1 - v.ic2) * a1;
 			const float bp = v.g * hp + v.ic1;
 			v.ic1 = v.g * hp + bp;
 			const float lp = v.g * bp + v.ic2;
 			v.ic2 = v.g * bp + lp;
-			const float s = bp * v.env.next() * amp;
+
+			const float s = lp * v.env.next() * amp;
 			left[i] += s * v.pan_l;
 			right[i] += s * v.pan_r;
 		}
@@ -204,7 +312,8 @@ void processor_t::apply_changes(IParameterChanges* changes) {
 		if (q->getPoint(n - 1, offset, v) != kResultOk) continue;
 		float f = rvx::dsp::clamp((float)v, 0.f, 1.f);
 		switch (q->getParameterId()) {
-		case param_color:	params.color = f, dirty = true; break;
+		case param_wave:	params.wave = f; break;
+		case param_tone:	params.tone = f, dirty = true; break;
 		case param_attack:	params.attack = f, dirty = true; break;
 		case param_release: params.release = f, dirty = true; break;
 		default:			break;
@@ -215,6 +324,7 @@ void processor_t::apply_changes(IParameterChanges* changes) {
 
 tresult PLUGIN_API processor_t::process(ProcessData& data) {
 	apply_changes(data.inputParameterChanges);
+	drain_queue();
 
 	if (data.numOutputs < 1 || data.outputs[0].numChannels < 1 ||
 		data.numSamples <= 0)
@@ -268,10 +378,19 @@ tresult PLUGIN_API controller_t::initialize(FUnknown* context) {
 	if (r != kResultOk) return r;
 
 	addUnit(new Unit(STR16("Pad"), 1));
-	auto* color = new RangeParameter(STR16("Color"), param_color, STR16("%"), 0,
-		100, default_color * 100., 0, ParameterInfo::kCanAutomate, 1);
-	color->setPrecision(0);
-	parameters.addParameter(color);
+	auto* wave = new StringListParameter(STR16("Wave"), param_wave, nullptr,
+		ParameterInfo::kCanAutomate | ParameterInfo::kIsList, 1);
+	wave->appendString(STR16("Sine"));
+	wave->appendString(STR16("Square"));
+	wave->appendString(STR16("Saw"));
+	wave->setNormalized(default_wave);
+	wave->getInfo().defaultNormalizedValue = default_wave;
+	parameters.addParameter(wave);
+
+	auto* tone = new RangeParameter(STR16("Tone"), param_tone, STR16("%"), 0,
+		100, default_tone * 100., 0, ParameterInfo::kCanAutomate, 1);
+	tone->setPrecision(0);
+	parameters.addParameter(tone);
 	parameters.addParameter(new rvx::vst3::log_param_t(STR16("Attack"),
 		param_attack, STR16("ms"), min_attack_ms, max_attack_ms,
 		rvx::vst3::log_plain(default_attack, min_attack_ms, max_attack_ms), 1));
@@ -285,20 +404,36 @@ tresult PLUGIN_API controller_t::initialize(FUnknown* context) {
 tresult PLUGIN_API controller_t::setComponentState(IBStream* state) {
 	params_t p;
 	if (!p.load(state)) return kResultFalse;
-	setParamNormalized(param_color, p.color);
+	setParamNormalized(param_wave, p.wave);
+	setParamNormalized(param_tone, p.tone);
 	setParamNormalized(param_attack, p.attack);
 	setParamNormalized(param_release, p.release);
 	return kResultOk;
 }
 
-const rvx::ui::editor_desc_t& controller_t::editor_desc() const {
-	static const char* const labels[] = { "COLOR", "ATTACK", "RELEASE" };
-	static const float defaults[] = { default_color, default_attack,
-		default_release };
-	static const rvx::ui::editor_desc_t desc = { "BRUSH", "VST3 INSTRUMENT",
-		rvx::ui::theme_teal, 3, labels, defaults };
-	return desc;
+const rvx::ui::editor_spec_t& controller_t::editor_spec() const {
+	return rvx_editor_spec_brush();
 }
+
+/** @brief Sends one key event to the processor over the connection point. */
+void controller_t::send_note(int key, float velocity, bool on) {
+	IMessage* message = allocateMessage();
+	if (!message) return;
+	FReleaser release(message);
+	message->setMessageID(note_message_id);
+	if (IAttributeList* a = message->getAttributes()) {
+		a->setInt("key", key);
+		a->setFloat("velocity", velocity);
+		a->setInt("on", on ? 1 : 0);
+	}
+	sendMessage(message);
+}
+
+void controller_t::on_note(int key, float velocity, bool on) {
+	send_note(key, velocity, on);
+}
+
+void controller_t::on_editor_closed() { send_note(all_keys_off, 0.f, false); }
 
 } // namespace rvx::brush
 

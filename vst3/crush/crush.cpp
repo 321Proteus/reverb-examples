@@ -10,6 +10,8 @@
 #include <cmath>
 #include <cstring>
 
+RVX_DECLARE_EDITOR_SPEC(crush);
+
 using namespace Steinberg;
 using namespace Steinberg::Vst;
 
@@ -205,12 +207,8 @@ tresult PLUGIN_API controller_t::setComponentState(IBStream* state) {
 	return kResultOk;
 }
 
-const rvx::ui::editor_desc_t& controller_t::editor_desc() const {
-	static const char* const labels[] = { "BITS", "DOWNSAMPLE", "MIX" };
-	static const float defaults[] = { 7.f / 15.f, 0.f, 1.f };
-	static const rvx::ui::editor_desc_t desc = { "CRUSH", "VST3 EFFECT",
-		rvx::ui::theme_teal, 3, labels, defaults };
-	return desc;
+const rvx::ui::editor_spec_t& controller_t::editor_spec() const {
+	return rvx_editor_spec_crush();
 }
 
 } // namespace rvx::crush
