@@ -5,8 +5,7 @@ Example plugins to explore the functionality of the
 
 There is one effect and one instrument per plugin format. Each is small,
 written straight against its SDK, and built for macOS (universal
-x86_64 + arm64), Windows x64 and Linux x86_64. That gives REverb's VST2, VST3
-and CLAP analysis 18 known binaries to work on.
+x86_64 + arm64), Windows x64 and Linux x86_64. That gives a total 18 known binaries to work on.
 
 | Format | Effect | Instrument |
 |---|---|---|
@@ -14,8 +13,7 @@ and CLAP analysis 18 known binaries to work on.
 | VST3 | **Crush**: bitcrusher with sample-rate reducer<br>Bits, Downsample, Mix | **Brush**: 8-voice sine/square/saw pad you can play from its on-screen keyboard<br>Wave, Tone, Attack, Release |
 | CLAP | **Tremble**: tremolo, sine to square<br>Rate, Depth, Shape | **Treble**: 8-voice 2-operator FM bell<br>Ratio, Index, Decay |
 
-Each plugin has its own editor: a stompbox, a lab instrument, the classic
-teal panel, ink on paper, a vintage amp and a minimal FM display.
+Each plugin has its own simple editor.
 
 | | |
 |---|---|
@@ -63,7 +61,7 @@ panel, available as `widgets::classic_skin_t`.
 ## Building
 
 The SDKs are not included. Point `RVX_SDK_ROOT` at a directory holding
-`vstsdk2.4/`, `vst3sdk/` (3.6.8; the `cmake/` and `vstgui4/` submodules are
+`vstsdk2.4/`, `vst3sdk/` (3.6.8 - the `cmake/` and `vstgui4/` submodules are
 not needed) and `clap/` (1.2.x). The default is `~/Downloads/rv_sdks`.
 
 | Platform | Command | Needs |
@@ -72,14 +70,7 @@ not needed) and `clap/` (1.2.x). The default is `~/Downloads/rv_sdks`.
 | Windows (cross) | `tools/build-win.sh` | LLVM (`clang-cl`, `lld-link`, `llvm-rc`) and an [xwin](https://github.com/Jake-Shadle/xwin) splat in `~/xwin` (`XWIN_DIR`) |
 | Linux (Docker) | `tools/build-linux.sh` | Docker. The image extends REverb's `tools/tilgen/Dockerfile` (Debian 12, GCC 12, X11 headers) and is found through `REVERB_DIR` (default `~/Desktop/reverb`) |
 
-Plugins land in `build/<platform>/out/<format>/`:
-
-| Format | macOS | Windows | Linux |
-|---|---|---|---|
-| VST2 | `Fuzz.vst` bundle | `Fuzz.dll` | `Fuzz.so` |
-| VST3 | `Crush.vst3/Contents/MacOS/Crush` | `Crush.vst3/Contents/x86_64-win/Crush.vst3` | `Crush.vst3/Contents/x86_64-linux/Crush.so` |
-| CLAP | `Tremble.clap` bundle | `Tremble.clap` | `Tremble.clap` |
-
+Plugins land in `build/<platform>/out/<format>/`.
 Stripped copies go to `build/<platform>/stripped/` (turn off with
 `-DRVX_STRIPPED_COPIES=OFF`). The normal builds keep their symbols, which IDA
 shows instead of REverb's own labels (`vst2_dispatcher`,
@@ -115,5 +106,17 @@ The `assets/` images come from `build/mac/rvx_ui_preview <dir>`, which
 renders every skin offscreen at 2x (re-compressed afterwards with
 `sips -s format png`, since the tool writes uncompressed PNGs).
 
-Code style follows REverb: `.clang-format` (clang-format 23, checked in CI),
-`.clangd` reading `build/mac/compile_commands.json`, and Doxygen comments.
+Code style follows REverb: `.clang-format` v23,
+`.clangd` reading `build/mac/compile_commands.json` and Doxygen comments.
+
+## There's more
+Here are the programs I used as samples throughout the development process of REverb:
+  - [FreePiano](https://freepiano.tiwb.com/en/)
+  - [Neural Amp Modeler Gateway](https://github.com/sdatkinson/NeuralAmpModelerPlugin)
+  - [sfizz](https://sfztools.github.io/sfizz/)
+  - [Wolf Shaper](https://wolf-plugins.github.io/wolf-shaper/)
+  - [OctaSine](https://www.octasine.com/)
+  - [Cardinal](https://cardinal.kx.studio/)
+  - [amsynth](https://github.com/amsynth/amsynth)
+
+This list will probably expand.
