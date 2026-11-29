@@ -120,3 +120,13 @@ Here are the programs I used as samples throughout the development process of RE
   - [amsynth](https://github.com/amsynth/amsynth)
 
 This list will probably expand.
+## License
+
+Copyright (C) 2026 Proteus
+
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU General Public License as published by the Free Software
+Foundation, either version 3 of the License, or (at your option) any later version. See [LICENSE](LICENSE).
+
+The plugin SDKs are not part of this repository and keep their own licenses. The VST3 examples are built from the VST3 SDK 3.6.8, which is used here under
+its GPLv3 option. VST is a registered trademark of Steinberg Media Technologies GmbH.
