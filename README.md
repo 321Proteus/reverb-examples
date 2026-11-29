@@ -80,6 +80,12 @@ copies to see REverb's naming.
 `RVX_BUILD=<dir>` and `RVX_TARGETS="rvx_fuzz rvx_buzz"` select the build
 directory and the targets for each script.
 
+`tools/package.sh <version>` builds all three platforms and writes the
+release archives to `dist/<version>/`: one zip per platform (`with-symbols/`
+and `stripped/` for macOS and Linux, one set for Windows) plus `SHA256SUMS`.
+The macOS bundles are ad-hoc signed only, so a downloaded copy needs
+`xattr -dr com.apple.quarantine <plugin>` before a host will load it.
+
 ## Testing
 
 `tools/smoke-test.sh mac` and `tools/smoke-test.sh linux` load each plugin in

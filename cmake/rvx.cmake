@@ -95,6 +95,11 @@ function(rvx_add_plugin target)
             LIBRARY_OUTPUT_DIRECTORY "${RVX_OUT_DIR}/${P_FORMAT}")
         target_link_options(${target} PRIVATE "LINKER:-exported_symbols_list,${gen}.txt")
         target_link_libraries(${target} PRIVATE "-framework CoreFoundation")
+        # The linker only ad-hoc signs the arm64 slice, and not the bundle;
+        # sign the whole bundle (both slices + Info.plist) so it verifies
+        add_custom_command(TARGET ${target} POST_BUILD
+            COMMAND codesign --force --sign - "$<TARGET_BUNDLE_DIR:${target}>"
+            VERBATIM)
     elseif(WIN32)
         list(JOIN syms "\n    " text)
         file(WRITE "${gen}.def" "EXPORTS\n    ${text}\n")
@@ -133,7 +138,7 @@ endfunction()
 # Copies the built plugin (whole bundle where there is one) to
 # <build>/stripped/<format>/ and strips the copy's binary:
 #   macOS   strip -x (local symbols; the exports stay), then an ad-hoc
-#           re-signature, which arm64 needs to load
+#           re-signature of the bundle, which arm64 needs to load
 #   Linux   strip --strip-all (.dynsym, so the exports, stays)
 #   Windows nothing to strip: a release PE without /debug has no symbols
 function(rvx_stripped_copy target format name)
@@ -141,11 +146,12 @@ function(rvx_stripped_copy target format name)
     if(APPLE)
         set(bundle "$<TARGET_BUNDLE_DIR_NAME:${target}>")
         set(bin "${dst}/${bundle}/Contents/MacOS/$<TARGET_FILE_NAME:${target}>")
+        # Runs after the signature of the original bundle (added first)
         add_custom_command(TARGET ${target} POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E rm -rf "${dst}/${bundle}"
             COMMAND ${CMAKE_COMMAND} -E copy_directory "$<TARGET_BUNDLE_DIR:${target}>" "${dst}/${bundle}"
             COMMAND strip -x "${bin}"
-            COMMAND codesign --force --sign - "${bin}"
+            COMMAND codesign --force --sign - "${dst}/${bundle}"
             COMMENT "Stripped copy of ${name}"
             VERBATIM)
         return()
