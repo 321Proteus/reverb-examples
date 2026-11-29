@@ -10,14 +10,18 @@ and CLAP analysis 18 known binaries to work on.
 
 | Format | Effect | Instrument |
 |---|---|---|
-| VST2 | **Fuzz**: asymmetric tanh fuzz with tone filter<br>Drive, Tone, Level | **Buzz**: mono PolyBLEP saw/pulse synth<br>Pulse, Release, Level |
-| VST3 | **Crush**: bitcrusher with sample-rate reducer<br>Bits, Downsample, Mix | **Brush**: 8-voice filtered-noise pad<br>Color, Attack, Release |
+| VST2 | **Fuzz**: asymmetric tanh fuzz with tone filter and a footswitch<br>Drive, Tone, Level, Active | **Buzz**: 8-voice noise instrument, white/pink/brown noise into a key-tracked LP/BP/HP filter<br>Noise, Filter, Cutoff, Res, Track, Release |
+| VST3 | **Crush**: bitcrusher with sample-rate reducer<br>Bits, Downsample, Mix | **Brush**: 8-voice sine/square/saw pad you can play from its on-screen keyboard<br>Wave, Tone, Attack, Release |
 | CLAP | **Tremble**: tremolo, sine to square<br>Rate, Depth, Shape | **Treble**: 8-voice 2-operator FM bell<br>Ratio, Index, Decay |
 
-| | | |
-|---|---|---|
-| ![Fuzz](assets/fuzz.png) | ![Crush](assets/crush.png) | ![Tremble](assets/tremble.png) |
-| ![Buzz](assets/buzz.png) | ![Brush](assets/brush.png) | ![Treble](assets/treble.png) |
+Each plugin has its own editor: a stompbox, a lab instrument, the classic
+teal panel, ink on paper, a vintage amp and a minimal FM display.
+
+| | |
+|---|---|
+| ![Fuzz](assets/fuzz.png) | ![Buzz](assets/buzz.png) |
+| ![Crush](assets/crush.png) | ![Brush](assets/brush.png) |
+| ![Tremble](assets/tremble.png) | ![Treble](assets/treble.png) |
 
 ## What each example exercises
 
@@ -30,12 +34,16 @@ and CLAP analysis 18 known binaries to work on.
     `canDo` strings.
   - Flags: HasEditor, CanReplacing, CanDoubleReplacing and ProgramChunks
     (state as a chunk), plus IsSynth and MIDI events for Buzz.
+  - Discrete parameters (Buzz's Noise and Filter, Fuzz's Active) show their
+    option names to the host.
 - **VST3** (Crush, Brush)
   - Each plugin has a separate processor and controller, so every factory
     registers two classes through `BEGIN_FACTORY_DEF` / `DEF_CLASS2`.
   - Processor state is mirrored into the controller.
   - `IPlugView` for NSView, HWND and X11, with `IRunLoop` on Linux.
-  - Brush has an event input bus.
+  - Brush has an event input bus, a `StringListParameter` (Wave), and an
+    on-screen keyboard whose notes go from the controller to the processor
+    as `IMessage`s ("rvx.note") over `IConnectionPoint`.
 - **CLAP** (Tremble, Treble)
   - Plain C++ against the headers.
   - A file-backed `clap_entry` and a `strcmp`-based `get_factory`.
@@ -44,10 +52,13 @@ and CLAP analysis 18 known binaries to work on.
     `note-ports` (Treble), `gui`, `timer-support`, and `posix-fd-support` on
     Linux.
 
-All six share one GUI library (`common/ui`). A small software renderer draws a
-themed panel with rotary knobs into a pixel buffer, and a thin backend per OS
-(Cocoa, Win32, X11) shows it in the host's window. Each pair has its own
-theme.
+All six share one GUI library (`common/ui`). A small software renderer
+(shapes, textures, a pixel font and a stroked line font) draws into a pixel
+buffer, and a thin backend per OS (Cocoa, Win32, X11) shows it in the host's
+window. Each plugin brings its own skin (`<format>/<name>/skin.cpp`): its
+size, its controls (knobs, selectors, toggles, a keyboard) and how it draws.
+The editor does the mouse handling. Crush keeps the original "classic"
+panel, available as `widgets::classic_skin_t`.
 
 ## Building
 
@@ -93,15 +104,16 @@ with REverb installed. For mac arm64, open the slice
 
 ```
 cmake/                 rvx_add_plugin(), Info.plist template, xwin toolchain
-common/ui/             shared editor: software canvas, pixel font, Cocoa/Win32/X11 views
+common/ui/             shared editor: canvas, fonts, widgets, Cocoa/Win32/X11 views
 common/dsp/            small DSP helpers
-vst2/  vst3/  clap/    the plugins, with their format glue in <format>/common
+vst2/  vst3/  clap/    the plugins (DSP + skin.cpp), with their format glue in <format>/common
 docker/  tools/        Linux image, build and smoke-test scripts
 assets/                editor screenshots (rvx_ui_preview)
 ```
 
-The `assets/` images come from `build/mac/common/rvx_ui_preview <dir>`, which
-renders every editor offscreen.
+The `assets/` images come from `build/mac/rvx_ui_preview <dir>`, which
+renders every skin offscreen at 2x (re-compressed afterwards with
+`sips -s format png`, since the tool writes uncompressed PNGs).
 
 Code style follows REverb: `.clang-format` (clang-format 23, checked in CI),
 `.clangd` reading `build/mac/compile_commands.json`, and Doxygen comments.
