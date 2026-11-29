@@ -30,3 +30,5 @@ add_subdirectory(common)    # shared UI (software canvas + per-OS views) and DSP
 add_subdirectory(vst2)      # Fuzz (effect), Buzz (instrument)
 add_subdirectory(vst3)      # Crush (effect), Brush (instrument)
 add_subdirectory(clap)      # Tremble (effect), Treble (instrument)
+
+rvx_add_preview()           # rvx_ui_preview: every editor rendered offscreen

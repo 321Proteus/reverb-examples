@@ -11,6 +11,7 @@
 #include "view.h"
 
 #include <cstdio>
+#include <memory>
 
 namespace rvx::ui::detail {
 
@@ -30,7 +31,8 @@ cocoa_view_t*& slot(id self) {
 struct cocoa_view_t final : native_view_t {
 	NSView* view = nil;
 	view_events_t* ev = nullptr;
-	canvas_t cv;
+	std::unique_ptr<canvas_t> cv;
+	int w = 0, h = 0;
 	int scale = 0;
 	bool stale = true;
 
@@ -50,33 +52,29 @@ struct cocoa_view_t final : native_view_t {
 	void draw() {
 		NSWindow* win = [view window];
 		const int sc = (win && [win backingScaleFactor] >= 1.5) ? 2 : 1;
-		if (sc != scale || cv.width() == 0) {
+		if (sc != scale || !cv) {
 			scale = sc;
-			cv.resize(editor_t::width * sc, editor_t::height * sc);
+			cv = std::make_unique<canvas_t>(w, h, sc);
 			stale = true;
 		}
 		if (stale) {
-			ev->on_render(cv, scale);
+			ev->on_render(*cv);
 			stale = false;
 		}
+		const size_t pw = static_cast<size_t>(w * scale);
+		const size_t ph = static_cast<size_t>(h * scale);
 		CGContextRef ctx = [[NSGraphicsContext currentContext] CGContext];
 		CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-		CGDataProviderRef prov =
-			CGDataProviderCreateWithData(nullptr, cv.data(),
-				static_cast<size_t>(cv.width()) *
-					static_cast<size_t>(cv.height()) * 4,
-				nullptr);
-		CGImageRef img = CGImageCreate(static_cast<size_t>(cv.width()),
-			static_cast<size_t>(cv.height()), 8, 32,
-			static_cast<size_t>(cv.width()) * 4, cs,
+		CGDataProviderRef prov = CGDataProviderCreateWithData(
+			nullptr, cv->pixels(), pw * ph * 4, nullptr);
+		CGImageRef img = CGImageCreate(pw, ph, 8, 32, pw * 4, cs,
 			kCGBitmapByteOrder32Little | kCGImageAlphaNoneSkipFirst, prov,
 			nullptr, false, kCGRenderingIntentDefault);
 		CGContextSaveGState(ctx);
-		CGContextTranslateCTM(ctx, 0, editor_t::height); // the view is flipped
+		CGContextTranslateCTM(ctx, 0, h); // the view is flipped
 		CGContextScaleCTM(ctx, 1, -1);
 		CGContextSetInterpolationQuality(ctx, kCGInterpolationNone);
-		CGContextDrawImage(
-			ctx, CGRectMake(0, 0, editor_t::width, editor_t::height), img);
+		CGContextDrawImage(ctx, CGRectMake(0, 0, w, h), img);
 		CGContextRestoreGState(ctx);
 		CGImageRelease(img);
 		CGDataProviderRelease(prov);
@@ -117,6 +115,9 @@ void imp_up(id self, SEL, NSEvent* e) {
 		v->ev->on_mouse_up(static_cast<float>(p.x), static_cast<float>(p.y));
 	}
 }
+void imp_will_move(id self, SEL, NSWindow*) {
+	if (cocoa_view_t* v = slot(self)) v->ev->on_mouse_cancel();
+}
 void imp_exit(id self, SEL, NSEvent*) {
 	if (cocoa_view_t* v = slot(self)) v->ev->on_mouse_leave();
 }
@@ -148,6 +149,8 @@ bool ensure_class() {
 			c, @selector(mouseMoved:), reinterpret_cast<IMP>(imp_move), "v@:@");
 		class_addMethod(
 			c, @selector(mouseUp:), reinterpret_cast<IMP>(imp_up), "v@:@");
+		class_addMethod(c, @selector(viewWillMoveToWindow:),
+			reinterpret_cast<IMP>(imp_will_move), "v@:@");
 		class_addMethod(c, @selector(mouseExited:),
 			reinterpret_cast<IMP>(imp_exit), "v@:@");
 		objc_registerClassPair(c);
@@ -160,16 +163,19 @@ bool ensure_class() {
 
 } // namespace
 
-native_view_t* create_view(void* parent, view_events_t& events) {
+native_view_t* create_view(
+	void* parent, view_events_t& events, int width, int height) {
 	if (!parent || !ensure_class()) return nullptr;
 	NSView* p = (NSView*)parent;
-	const CGFloat w = editor_t::width, h = editor_t::height;
+	const CGFloat w = width, h = height;
 	const CGFloat y = [p isFlipped] ? 0 : [p bounds].size.height - h;
 	NSView* v = [[g_class alloc] initWithFrame:NSMakeRect(0, y, w, h)];
 	if (!v) return nullptr;
 	auto* cv = new cocoa_view_t;
 	cv->view = v;
 	cv->ev = &events;
+	cv->w = width;
+	cv->h = height;
 	slot(v) = cv;
 	[v setAutoresizingMask:[p isFlipped] ? NSViewMaxXMargin | NSViewMaxYMargin
 										 : NSViewMaxXMargin | NSViewMinYMargin];

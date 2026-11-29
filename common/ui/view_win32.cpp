@@ -12,6 +12,7 @@
 #include "view.h"
 
 #include <cwchar>
+#include <memory>
 
 namespace rvx::ui::detail {
 
@@ -24,7 +25,8 @@ wchar_t g_class_name[96];
 struct win_view_t final : native_view_t {
 	HWND hwnd = nullptr;
 	view_events_t* ev = nullptr;
-	canvas_t cv;
+	std::unique_ptr<canvas_t> cv;
+	int w = 0, h = 0;
 	bool stale = true;
 	bool tracking = false;
 
@@ -50,21 +52,21 @@ struct win_view_t final : native_view_t {
 	void paint() {
 		PAINTSTRUCT ps;
 		HDC dc = BeginPaint(hwnd, &ps);
-		if (cv.width() == 0) cv.resize(editor_t::width, editor_t::height);
+		if (!cv) cv = std::make_unique<canvas_t>(w, h, 1);
 		if (stale) {
-			ev->on_render(cv, 1);
+			ev->on_render(*cv);
 			stale = false;
 		}
 		BITMAPINFO bi = {};
 		bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-		bi.bmiHeader.biWidth = cv.width();
-		bi.bmiHeader.biHeight = -cv.height(); // top-down
+		bi.bmiHeader.biWidth = w;
+		bi.bmiHeader.biHeight = -h; // top-down
 		bi.bmiHeader.biPlanes = 1;
 		bi.bmiHeader.biBitCount = 32;
 		bi.bmiHeader.biCompression = BI_RGB;
-		SetDIBitsToDevice(dc, 0, 0, static_cast<DWORD>(cv.width()),
-			static_cast<DWORD>(cv.height()), 0, 0, 0,
-			static_cast<UINT>(cv.height()), cv.data(), &bi, DIB_RGB_COLORS);
+		SetDIBitsToDevice(dc, 0, 0, static_cast<DWORD>(w),
+			static_cast<DWORD>(h), 0, 0, 0, static_cast<UINT>(h), cv->pixels(),
+			&bi, DIB_RGB_COLORS);
 		EndPaint(hwnd, &ps);
 	}
 };
@@ -100,6 +102,7 @@ LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
 		if (GetCapture() == h) ReleaseCapture();
 		v->ev->on_mouse_up(x, y);
 		return 0;
+	case WM_CAPTURECHANGED: v->ev->on_mouse_cancel(); return 0;
 	case WM_MOUSELEAVE:
 		v->tracking = false;
 		v->ev->on_mouse_leave();
@@ -118,7 +121,8 @@ HINSTANCE module_handle() {
 
 } // namespace
 
-native_view_t* create_view(void* parent, view_events_t& events) {
+native_view_t* create_view(
+	void* parent, view_events_t& events, int width, int height) {
 	if (!parent) return nullptr;
 	HINSTANCE inst = module_handle();
 	if (g_refs == 0) {
@@ -137,9 +141,10 @@ native_view_t* create_view(void* parent, view_events_t& events) {
 	auto* v = new win_view_t;
 	++g_refs; // the destructor releases it
 	v->ev = &events;
+	v->w = width;
+	v->h = height;
 	v->hwnd = CreateWindowExW(0, g_class_name, L"", WS_CHILD | WS_VISIBLE, 0, 0,
-		editor_t::width, editor_t::height, static_cast<HWND>(parent), nullptr,
-		inst, v);
+		width, height, static_cast<HWND>(parent), nullptr, inst, v);
 	if (!v->hwnd) {
 		delete v;
 		return nullptr;

@@ -10,6 +10,7 @@
 
 #include <cstdint>
 #include <cstdlib>
+#include <memory>
 
 namespace rvx::ui::detail {
 
@@ -22,7 +23,8 @@ struct x11_view_t final : native_view_t {
 	Visual* visual = nullptr;
 	int depth = 24;
 	view_events_t* ev = nullptr;
-	canvas_t cv;
+	std::unique_ptr<canvas_t> cv;
+	int w = 0, h = 0;
 	bool stale = true;
 	bool in_idle = false;
 	Time last_click = 0;
@@ -38,19 +40,17 @@ struct x11_view_t final : native_view_t {
 	}
 
 	void paint() {
-		if (cv.width() == 0) cv.resize(editor_t::width, editor_t::height);
+		if (!cv) cv = std::make_unique<canvas_t>(w, h, 1);
 		if (stale) {
-			ev->on_render(cv, 1);
+			ev->on_render(*cv);
 			stale = false;
 		}
 		XImage* im = XCreateImage(dpy, visual, static_cast<unsigned>(depth),
-			ZPixmap, 0, reinterpret_cast<char*>(cv.data()),
-			static_cast<unsigned>(cv.width()),
-			static_cast<unsigned>(cv.height()), 32, cv.width() * 4);
+			ZPixmap, 0, reinterpret_cast<char*>(cv->pixels()),
+			static_cast<unsigned>(w), static_cast<unsigned>(h), 32, w * 4);
 		if (!im) return;
-		XPutImage(dpy, win, gc, im, 0, 0, 0, 0,
-			static_cast<unsigned>(cv.width()),
-			static_cast<unsigned>(cv.height()));
+		XPutImage(dpy, win, gc, im, 0, 0, 0, 0, static_cast<unsigned>(w),
+			static_cast<unsigned>(h));
 		im->data = nullptr; // owned by the canvas
 		XDestroyImage(im);
 		XFlush(dpy);
@@ -112,7 +112,8 @@ struct x11_view_t final : native_view_t {
 
 } // namespace
 
-native_view_t* create_view(void* parent, view_events_t& events) {
+native_view_t* create_view(
+	void* parent, view_events_t& events, int width, int height) {
 	if (!parent) return nullptr;
 	Display* dpy = XOpenDisplay(nullptr);
 	if (!dpy) return nullptr;
@@ -129,10 +130,12 @@ native_view_t* create_view(void* parent, view_events_t& events) {
 	auto* v = new x11_view_t;
 	v->dpy = dpy;
 	v->ev = &events;
+	v->w = width;
+	v->h = height;
 	v->visual = pa.visual;
 	v->depth = pa.depth;
-	v->win = XCreateSimpleWindow(
-		dpy, par, 0, 0, editor_t::width, editor_t::height, 0, 0, 0);
+	v->win = XCreateSimpleWindow(dpy, par, 0, 0, static_cast<unsigned>(width),
+		static_cast<unsigned>(height), 0, 0, 0);
 	if (!v->win) {
 		delete v;
 		return nullptr;

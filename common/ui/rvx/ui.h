@@ -1,14 +1,16 @@
 /**
  * @file ui.h
- * @brief Format-neutral plugin editor: a styled knob panel drawn by a small
- * software renderer and shown in the host's parent window.
+ * @brief Format-neutral plugin editor: a skin (layout + drawing, owned by
+ * each plugin) on top of a shared software renderer, shown in the host's
+ * parent window.
  *
- * Every example plugin's GUI is one rvx::ui::editor_t. The format glue (VST2
- * AEffEditor, VST3 IPlugView, CLAP gui extension) only forwards the parent
- * window and the parameter traffic:
+ * Every example plugin's GUI is one rvx::ui::editor_t driven by the plugin's
+ * skin_t. The format glue (VST2 AEffEditor, VST3 IPlugView, CLAP gui
+ * extension) only forwards the parent window and the parameter traffic:
  *
  *   host -> plugin   editor.set_param(i, normalized)
- *   plugin <- user   listener_t::begin_edit / perform_edit / end_edit
+ *   plugin <- user   listener_t::begin_edit / perform_edit / end_edit,
+ *                    listener_t::note_on / note_off (keyboard controls)
  *
  * The parent is an NSView* on macOS, an HWND on Windows and an X11 Window
  * (an XID cast to void* through uintptr_t) on Linux. All calls are made on
@@ -24,7 +26,113 @@ namespace rvx::ui {
 /** 0xRRGGBB */
 using rgb_t = std::uint32_t;
 
-/** Colours of one plugin pair. */
+class canvas_t; // rvx/canvas.h
+
+/** Writes the display text of a normalized value, e.g. "12.0 dB". */
+using format_fn_t = void (*)(float normalized, char* out, std::size_t size);
+
+/** One parameter as the editor sees it. */
+struct param_desc_t {
+	const char* label;
+	float def;	   ///< normalized default (double-click resets)
+	int steps = 0; ///< 0: continuous; n >= 2: n options, value i / (n - 1)
+	const char* const* options = nullptr; ///< `steps` option names, or nullptr
+	/**
+	 * Value text shown by the editor. nullptr: the option name for discrete
+	 * params, else listener_t::format_value(). Plugins can reuse it for the
+	 * host's display string; the preview tool relies on it.
+	 */
+	format_fn_t format = nullptr;
+};
+
+/** Receives what the user does in the editor. */
+struct listener_t {
+	virtual ~listener_t() = default;
+	virtual void begin_edit(int index) = 0;
+	virtual void perform_edit(int index, float normalized) = 0;
+	virtual void end_edit(int index) = 0;
+	/** Text for a value whose param_desc_t has no `format` (default: empty). */
+	virtual void format_value(
+		int index, float normalized, char* out, std::size_t size) {
+		if (size) out[0] = 0;
+	}
+	/** A keyboard control key was pressed (velocity 0..1). */
+	virtual void note_on(int key, float velocity) {}
+	/** A keyboard control key was released. */
+	virtual void note_off(int key) {}
+};
+
+/** Axis-aligned rectangle in logical pixels. */
+struct rect_t {
+	float x = 0, y = 0, w = 0, h = 0;
+	bool contains(float px, float py) const {
+		return px >= x && py >= y && px < x + w && py < y + h;
+	}
+};
+
+enum class control_kind_t {
+	knob,	  ///< vertical drag, shift/ctrl for fine, double-click = default
+	selector, ///< row (or column) of `steps` segments; click picks one
+	toggle,	  ///< click flips between 0 and 1
+	keyboard, ///< piano keys; press/drag/release send note_on/note_off
+};
+
+/** An interactive area of a skin. The editor does hit-testing and dragging. */
+struct control_t {
+	control_kind_t kind;
+	int param; ///< parameter index; -1 for keyboard
+	rect_t bounds;
+	bool vertical = false; ///< selector: segments stacked top to bottom
+	int first_note =
+		48; ///< keyboard: MIDI note of the leftmost key (a C or an F)
+	int num_white = 15; ///< keyboard: number of white keys
+};
+
+/** What a skin needs to draw one frame. */
+class editor_state_t {
+public:
+	virtual float value(int param) const = 0;
+	/** Display text of the current value (see param_desc_t::format). */
+	virtual void value_text(int param, char* out, std::size_t size) const = 0;
+	virtual const param_desc_t& param(int index) const = 0;
+	/** Control under the pointer, or -1. */
+	virtual int hover() const = 0;
+	/** Control being pressed/dragged, or -1. */
+	virtual int active() const = 0;
+	/** True while `note` is held down on a keyboard control. */
+	virtual bool key_down(int note) const = 0;
+
+protected:
+	~editor_state_t() = default;
+};
+
+/**
+ * @brief The look of one plugin: its size, its controls and how it draws.
+ * Implemented in each plugin's skin.cpp with the helpers of rvx/canvas.h and
+ * rvx/widgets.h. Must not depend on the plugin SDK (the preview tool links
+ * every skin).
+ */
+class skin_t {
+public:
+	virtual ~skin_t() = default;
+	/** Size in logical pixels. */
+	virtual int width() const = 0;
+	virtual int height() const = 0;
+	virtual int num_controls() const = 0;
+	virtual const control_t& control(int index) const = 0;
+	/** Draws the whole editor. `c` takes logical coordinates. */
+	virtual void draw(canvas_t& c, const editor_state_t& s) const = 0;
+};
+
+/** A plugin's editor: its parameters and skin (see RVX_EDITOR_SPEC). */
+struct editor_spec_t {
+	const char* name; ///< e.g. "fuzz"
+	const param_desc_t* params;
+	int num_params; ///< at most 8
+	const skin_t& skin;
+};
+
+/** Colours of the classic panel (rvx::ui::widgets::classic_skin_t). */
 struct theme_t {
 	rgb_t bg_top;	  ///< background gradient, top
 	rgb_t bg_bottom;  ///< background gradient, bottom
@@ -35,33 +143,8 @@ struct theme_t {
 	rgb_t text_dim;	  ///< subtitle, value readouts
 };
 
-/** The three pair themes (defined in themes.cpp). */
-extern const theme_t
-	theme_amber; ///< VST2 Fuzz/Buzz: amber on charcoal, "vintage pedal"
-extern const theme_t theme_teal; ///< VST3 Crush/Brush: teal/mint on deep navy
-extern const theme_t
-	theme_magenta; ///< CLAP Tremble/Treble: magenta/violet on near-black
-
-/** Receives edits made in the editor. */
-struct listener_t {
-	virtual ~listener_t() = default;
-	virtual void begin_edit(int index) = 0;
-	virtual void perform_edit(int index, float normalized) = 0;
-	virtual void end_edit(int index) = 0;
-	/** Text under the knob, e.g. "12.0 dB". */
-	virtual void format_value(
-		int index, float normalized, char* out, std::size_t size) = 0;
-};
-
-/** What the editor shows. Strings must outlive the editor. */
-struct editor_desc_t {
-	const char* title;	  ///< wordmark, e.g. "FUZZ"
-	const char* subtitle; ///< small caption, e.g. "VST2 EFFECT"
-	theme_t theme;
-	int num_params;			   ///< 1..4 knobs
-	const char* const* labels; ///< num_params knob labels
-	const float* defaults;	   ///< num_params initial normalized values
-};
+/** Teal/mint on deep navy, the classic panel of Crush. */
+extern const theme_t theme_teal;
 
 /** Windowing system the editor uses on this build. */
 enum class platform_t { cocoa, win32, x11 };
@@ -71,17 +154,19 @@ platform_t native_platform();
 
 class editor_t {
 public:
-	static constexpr int width = 480;
-	static constexpr int height = 260;
-
-	editor_t(const editor_desc_t& desc, listener_t& listener);
+	editor_t(const editor_spec_t& spec, listener_t& listener);
 	~editor_t();
 	editor_t(const editor_t&) = delete;
 	editor_t& operator=(const editor_t&) = delete;
 
+	/** The skin's size in logical pixels. */
+	int width() const;
+	int height() const;
+
 	/** Creates the child view inside `parent`. False on failure. */
 	bool attach(void* parent);
-	/** Destroys the child view; safe to call when not attached. */
+	/** Destroys the child view (releasing held keys); safe when not attached.
+	 */
 	void detach();
 	bool attached() const;
 
@@ -90,9 +175,9 @@ public:
 	float param(int index) const;
 
 	/**
-	 * Periodic tick from the host's UI thread (VST2 effEditIdle, VST3 IRunLoop
-	 * timer, CLAP timer-support). Pumps X11 events; elsewhere it only repaints
-	 * when something changed. Cheap to call often.
+	 * Periodic tick from the host's UI thread (VST2 effEditIdle, VST3 timer,
+	 * CLAP timer-support). Pumps X11 events; elsewhere it only repaints when
+	 * something changed. Cheap to call often.
 	 */
 	void idle();
 
@@ -106,3 +191,17 @@ private:
 };
 
 } // namespace rvx::ui
+
+/**
+ * Defines `const rvx::ui::editor_spec_t& rvx_editor_spec_<name>()` in a
+ * plugin's skin.cpp; the plugin glue and the preview tool call it.
+ */
+#define RVX_EDITOR_SPEC(name, params, num_params, skin)                        \
+	const rvx::ui::editor_spec_t& rvx_editor_spec_##name() {                   \
+		static const rvx::ui::editor_spec_t spec{ #name, params, num_params,   \
+			skin };                                                            \
+		return spec;                                                           \
+	}
+/** Declares the function RVX_EDITOR_SPEC defines. */
+#define RVX_DECLARE_EDITOR_SPEC(name)                                          \
+	const rvx::ui::editor_spec_t& rvx_editor_spec_##name()
