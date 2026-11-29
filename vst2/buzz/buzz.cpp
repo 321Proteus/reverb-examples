@@ -1,57 +1,33 @@
 /**
  * @file buzz.cpp
- * @brief Buzz: last-note-priority mono synth, PolyBLEP saw/pulse, AR envelope.
+ * @brief Buzz: 8-voice noise instrument. Noise (white / pink / brown) into a
+ * TPT state-variable filter (LP / BP / HP) with keyboard tracking, shaped by
+ * a short-attack AR envelope.
  */
 #include "buzz.h"
+
+RVX_DECLARE_EDITOR_SPEC(buzz);
 
 namespace rvx::buzz {
 
 namespace {
 
-const char* const labels[num_params] = { "PULSE", "RELEASE", "LEVEL" };
-const float defaults[num_params] = { 0.5f, 0.3f, 0.7f };
+const float defaults[num_params] = { 0.5f, 0.f, 0.5f, 0.35f, 0.5f, 0.35f };
 
 constexpr std::uint32_t chunk_magic = 0x7A427652u; // 'RvBz'
-constexpr std::uint32_t chunk_version = 1;
+constexpr std::uint32_t chunk_version = 2;
+constexpr float attack_s = 0.005f;
+constexpr float voice_gain = 0.3f;
 
-/** @brief Release 0..1 to seconds (5 ms..2 s, exponential). */
-float release_s(float v) { return 0.005f * std::pow(400.f, v); }
-/** @brief Level 0..1 to dB (-40..0). */
-float level_db(float v) { return -40.f + 40.f * v; }
-/** @brief Pulse 0..1 to pulse width; below 0.5 the shape blends saw into
- * square. */
-float pulse_width(float v) {
-	return v < 0.5f ? 0.5f : 0.5f - 0.45f * (v - 0.5f) * 2.f;
-}
-float saw_mix(float v) { return v < 0.5f ? 1.f - 2.f * v : 0.f; }
+/** @brief Flushes tiny values so filter state never goes denormal. */
+inline float flush(float x) { return std::fabs(x) < 1e-15f ? 0.f : x; }
 
-/** @brief Two-sample polynomial band-limited step residual. */
-inline float poly_blep(float t, float dt) {
-	if (t < dt) {
-		t /= dt;
-		return t + t - t * t - 1.f;
-	}
-	if (t > 1.f - dt) {
-		t = (t - 1.f) / dt;
-		return t * t + t + t + 1.f;
-	}
-	return 0.f;
-}
-
-/** @brief Value without unit. */
-void format_number(int index, float v, char* out, std::size_t size) {
-	switch (index) {
-	case p_pulse:
-		if (v < 0.5f) std::snprintf(out, size, "saw%.0f", saw_mix(v) * 100.f);
-		else
-			std::snprintf(out, size, "pw%.0f", pulse_width(v) * 100.f);
-		break;
-	case p_release:
-		std::snprintf(out, size, "%.0f", release_s(v) * 1000.f);
-		break;
-	case p_level: std::snprintf(out, size, "%.1f", level_db(v)); break;
-	default:	  out[0] = 0; break;
-	}
+/** @brief Clears a voice's generator and filter memory. */
+void clear_state(voice_t& v) {
+	for (float& b : v.pink)
+		b = 0.f;
+	v.brown = 0.f;
+	v.ic1 = v.ic2 = 0.f;
 }
 
 } // namespace
@@ -59,9 +35,11 @@ void format_number(int index, float v, char* out, std::size_t size) {
 /** @brief Creates the synth, its parameters and the editor. */
 buzz_t::buzz_t(audioMasterCallback master)
 	: AudioEffectX(master, 1, num_params), bridge_(nullptr), num_events_(0),
-	  num_held_(0), velocity_(0.f), phase_(0.f), freq_(440.f) {
+	  clock_(0) {
 	for (int i = 0; i < num_params; i++)
 		params_[i].store(defaults[i]);
+	for (int i = 0; i < num_voices; i++)
+		voices_[i].rng.state = 0x9E3779B9u + 0x632BE5ABu * (std::uint32_t)i;
 	setNumInputs(0);
 	setNumOutputs(2);
 	setUniqueID(CCONST('R', 'v', 'B', 'z'));
@@ -71,9 +49,7 @@ buzz_t::buzz_t(audioMasterCallback master)
 	programsAreChunks();
 	setSampleRate(44100.f);
 
-	rvx::ui::editor_desc_t desc = { "BUZZ", "VST2 INSTRUMENT",
-		rvx::ui::theme_amber, num_params, labels, defaults };
-	bridge_ = new rvx::vst2::editor_bridge_t(this, this, desc);
+	bridge_ = new rvx::vst2::editor_bridge_t(this, rvx_editor_spec_buzz());
 	setEditor(bridge_);
 }
 
@@ -90,32 +66,25 @@ float buzz_t::getParameter(VstInt32 index) {
 }
 
 void buzz_t::getParameterName(VstInt32 index, char* text) {
-	static const char* const names[num_params] = { "Pulse", "Release",
-		"Level" };
+	static const char* const names[num_params] = { "Noise", "Filter", "Cutoff",
+		"Res", "Track", "Release" };
 	rvx::vst2::copy_string(text,
 		index >= 0 && index < num_params ? names[index] : "",
 		kVstMaxParamStrLen - 1);
 }
 
+/** @brief Unit of the current value, from the editor's format text. */
 void buzz_t::getParameterLabel(VstInt32 index, char* label) {
-	static const char* const units[num_params] = { "%", "ms", "dB" };
-	rvx::vst2::copy_string(label,
-		index >= 0 && index < num_params ? units[index] : "",
-		kVstMaxParamStrLen - 1);
+	char display[kVstMaxParamStrLen];
+	rvx::vst2::param_texts(
+		rvx_editor_spec_buzz(), index, getParameter(index), display, label);
 }
 
+/** @brief Value text (option names for discrete parameters). */
 void buzz_t::getParameterDisplay(VstInt32 index, char* text) {
-	char buf[32];
-	format_number(index, getParameter(index), buf, sizeof(buf));
-	rvx::vst2::copy_string(text, buf, kVstMaxParamStrLen - 1);
-}
-
-/** @brief Value text for the editor, with unit. */
-void buzz_t::format_param(int index, float v, char* out, std::size_t size) {
-	char buf[32];
-	format_number(index, v, buf, sizeof(buf));
-	std::snprintf(out, size, "%s%s", buf,
-		index == p_pulse ? "%" : (index == p_release ? " ms" : " dB"));
+	char label[kVstMaxParamStrLen];
+	rvx::vst2::param_texts(
+		rvx_editor_spec_buzz(), index, getParameter(index), text, label);
 }
 
 /** @brief Serializes the parameters into a small versioned struct. */
@@ -145,21 +114,30 @@ void buzz_t::getProgramName(char* name) {
 	rvx::vst2::copy_string(name, "Default", kVstMaxProgNameLen - 1);
 }
 
-/** @brief Re-times smoothers and the envelope for the new rate. */
+/** @brief Re-times the smoothers for the new rate. */
 void buzz_t::setSampleRate(float rate) {
 	AudioEffectX::setSampleRate(rate);
-	pulse_.reset(rate, params_[p_pulse].load());
-	level_.reset(rate, params_[p_level].load());
-	env_.set(rate, 0.002f, release_s(params_[p_release].load()));
+	cutoff_.reset(rate, params_[p_cutoff].load());
+	res_.reset(rate, params_[p_res].load());
+	track_.reset(rate, params_[p_track].load());
 }
 
-/** @brief Silences the voice when the plugin is switched on. */
+/** @brief Silences all voices when the plugin is switched on. */
 void buzz_t::resume() {
 	AudioEffectX::resume();
-	num_held_ = 0;
 	num_events_.store(0);
-	env_ = rvx::dsp::ar_env_t();
+	silence();
 	setSampleRate(getSampleRate());
+}
+
+/** @brief Hard-stops every voice. */
+void buzz_t::silence() {
+	for (voice_t& v : voices_) {
+		v.gate = false;
+		v.note = -1;
+		v.env = rvx::dsp::ar_env_t();
+		clear_state(v);
+	}
 }
 
 /** @brief Queues note on/off (and all-notes-off) events for the next block. */
@@ -187,76 +165,119 @@ VstInt32 buzz_t::processEvents(VstEvents* events) {
 	return 1;
 }
 
-/** @brief Points the oscillator at the newest held note (legato). */
-void buzz_t::retarget() {
-	if (num_held_ == 0) {
-		env_.gate_off();
-		return;
+/** @brief Starts a voice: a free one, else the oldest. */
+void buzz_t::note_on(int note, int velocity) {
+	voice_t* pick = nullptr;
+	for (voice_t& v : voices_)
+		if (!v.env.active()) {
+			pick = &v;
+			break;
+		}
+	if (!pick) {
+		pick = &voices_[0];
+		for (voice_t& v : voices_)
+			if (v.age < pick->age) pick = &v;
 	}
-	freq_ = rvx::dsp::note_to_hz((float)held_[num_held_ - 1]);
+	pick->note = note;
+	pick->gate = true;
+	pick->velocity = (float)velocity / 127.f;
+	pick->age = ++clock_;
+	if (!pick->env.active()) clear_state(*pick);
+	pick->env.gate_on();
 }
 
-/** @brief Applies one note event with last-note priority. */
+/** @brief Releases every gated voice playing @p note. */
+void buzz_t::note_off(int note) {
+	for (voice_t& v : voices_)
+		if (v.gate && v.note == note) {
+			v.gate = false;
+			v.env.gate_off();
+		}
+}
+
+/** @brief Applies one note event. */
 void buzz_t::handle(const note_event_t& e) {
 	if (e.note < 0) {
-		num_held_ = 0;
-		retarget();
-		return;
-	}
-	int w = 0;
-	for (int i = 0; i < num_held_; i++)
-		if (held_[i] != e.note) held_[w++] = held_[i];
-	num_held_ = w;
-	if (e.velocity > 0) {
-		if (num_held_ == max_held) {
-			for (int i = 1; i < max_held; i++)
-				held_[i - 1] = held_[i];
-			num_held_--;
+		for (voice_t& v : voices_) {
+			v.gate = false;
+			v.env.gate_off();
 		}
-		bool was_idle = !env_.active() || num_held_ == 0;
-		held_[num_held_++] = e.note;
-		velocity_ = 0.25f + 0.75f * (float)e.velocity / 127.f;
-		retarget();
-		if (was_idle) phase_ = 0.f;
-		env_.gate_on();
+	} else if (e.velocity > 0) {
+		note_on(e.note, e.velocity);
 	} else {
-		retarget();
+		note_off(e.note);
 	}
 }
 
-/** @brief Renders one band-limited oscillator sample. */
-float buzz_t::render() {
-	float sr = getSampleRate();
-	float dt = freq_ / sr;
-	if (dt > 0.45f) dt = 0.45f;
-	float p = pulse_.next();
-	float width = pulse_width(p), mix = saw_mix(p);
-	float t = phase_;
-	float saw = 2.f * t - 1.f - poly_blep(t, dt);
-	float t2 = t - width + (t < width ? 1.f : 0.f);
-	float pulse = (t < width ? 1.f : -1.f) + poly_blep(t, dt) -
-				  poly_blep(t2, dt) - (2.f * width - 1.f);
-	phase_ += dt;
-	if (phase_ >= 1.f) phase_ -= 1.f;
-	return mix * saw + (1.f - mix) * pulse;
+/**
+ * @brief One noise sample of the given colour, level-matched (white is
+ * uniform in [-1, 1); pink is Paul Kellet's filter, brown a leaky integral).
+ */
+float buzz_t::noise_sample(voice_t& v, int kind) {
+	float w = v.rng.next();
+	if (kind == noise_white) return w;
+	if (kind == noise_pink) {
+		float* b = v.pink;
+		b[0] = 0.99886f * b[0] + w * 0.0555179f;
+		b[1] = 0.99332f * b[1] + w * 0.0750759f;
+		b[2] = 0.96900f * b[2] + w * 0.1538520f;
+		b[3] = 0.86650f * b[3] + w * 0.3104856f;
+		b[4] = 0.55000f * b[4] + w * 0.5329522f;
+		b[5] = -0.7616f * b[5] - w * 0.0168980f;
+		float p = b[0] + b[1] + b[2] + b[3] + b[4] + b[5] + b[6] + w * 0.5362f;
+		b[6] = w * 0.115926f;
+		return flush(p) * 0.326f;
+	}
+	v.brown = flush((v.brown + 0.02f * w) / 1.02f);
+	return v.brown * 10.f;
 }
 
 /** @brief Shared 32/64-bit processing with sample-accurate events. */
 template <class T> void buzz_t::process(T** out, VstInt32 frames) {
-	pulse_.target = params_[p_pulse].load();
-	level_.target = params_[p_level].load();
-	env_.set(getSampleRate(), 0.002f, release_s(params_[p_release].load()));
+	const int kind = option_of(params_[p_noise].load(), 3);
+	const int mode = option_of(params_[p_filter].load(), 3);
+	cutoff_.target = params_[p_cutoff].load();
+	res_.target = params_[p_res].load();
+	track_.target = params_[p_track].load();
+	const float sr = getSampleRate();
+	const float rel = release_s(params_[p_release].load());
+	const float fmax = 0.45f * sr;
+	for (voice_t& v : voices_)
+		v.env.set(sr, attack_s, rel);
+
 	int count = num_events_.load();
 	int next = 0;
 	for (VstInt32 n = 0; n < frames; n++) {
 		while (next < count && events_[next].frame <= n)
 			handle(events_[next++]);
-		float s = 0.f;
-		if (env_.active()) {
-			float e = env_.next();
-			s = render() * e * velocity_ * 0.5f *
-				rvx::dsp::db_to_gain(level_db(level_.next()));
+		const float base = cutoff_hz(cutoff_.next());
+		const float k = damping(res_.next());
+		const float trk = track_.next();
+		float sum = 0.f;
+		for (voice_t& v : voices_) {
+			if (!v.env.active()) continue;
+			float e = v.env.next();
+			if (!v.env.active()) {
+				clear_state(v);
+				continue;
+			}
+			float fc = rvx::dsp::clamp(
+				tracked_hz(base, (float)v.note, trk), 20.f, fmax);
+			float g = std::tan(rvx::dsp::pi * fc / sr);
+			float a1 = 1.f / (1.f + g * (g + k));
+			float a2 = g * a1, a3 = g * a2;
+			float x = noise_sample(v, kind);
+			float v3 = x - v.ic2;
+			float v1 = a1 * v.ic1 + a2 * v3;
+			float v2 = v.ic2 + a2 * v.ic1 + a3 * v3;
+			v.ic1 = flush(2.f * v1 - v.ic1);
+			v.ic2 = flush(2.f * v2 - v.ic2);
+			float y = mode == filter_lp
+						  ? v2
+						  : (mode == filter_bp ? k * v1 : x - k * v1 - v2);
+			sum += y * e * v.velocity;
 		}
+		float s = std::tanh(sum * voice_gain);
 		out[0][n] = (T)s;
 		out[1][n] = (T)s;
 	}

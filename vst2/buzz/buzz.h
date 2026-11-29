@@ -1,18 +1,18 @@
 /**
  * @file buzz.h
- * @brief Buzz: monophonic VST2 PolyBLEP pulse/saw synth with an AR envelope.
+ * @brief Buzz: polyphonic VST2 noise instrument. Each voice is a noise source
+ * (white, pink or brown) through a resonant state-variable filter and an AR
+ * envelope.
  */
 #pragma once
 
 #include <atomic>
 
+#include "buzz_params.h"
 #include "rvx_vst2.h"
 #include "rvx/dsp.h"
 
 namespace rvx::buzz {
-
-/** @brief Parameter indices. */
-enum param_t { p_pulse, p_release, p_level, num_params };
 
 /** @brief Serialized state (host layout, versioned). */
 struct chunk_t {
@@ -28,8 +28,21 @@ struct note_event_t {
 	int velocity; ///< 0 = note off
 };
 
+/** @brief One voice: noise generator, TPT state-variable filter, envelope. */
+struct voice_t {
+	int note = -1;
+	bool gate = false;
+	float velocity = 0.f;
+	std::uint32_t age = 0; ///< note-on counter, for oldest-steal
+	rvx::dsp::ar_env_t env;
+	rvx::dsp::noise_t rng;
+	float pink[7] = {};
+	float brown = 0.f;
+	float ic1 = 0.f, ic2 = 0.f; ///< SVF integrator states
+};
+
 /** @brief The Buzz synth. */
-class buzz_t : public AudioEffectX, private rvx::vst2::param_display_t {
+class buzz_t : public AudioEffectX {
 public:
 	explicit buzz_t(audioMasterCallback master);
 
@@ -56,12 +69,13 @@ public:
 
 private:
 	static constexpr int max_events = 256;
-	static constexpr int max_held = 16;
+	static constexpr int num_voices = 8;
 
-	void format_param(int index, float v, char* out, std::size_t size) override;
 	void handle(const note_event_t& e);
-	void retarget();
-	float render();
+	void note_on(int note, int velocity);
+	void note_off(int note);
+	void silence();
+	float noise_sample(voice_t& v, int kind);
 	template <class T> void process(T** out, VstInt32 frames);
 
 	std::atomic<float> params_[num_params];
@@ -71,12 +85,9 @@ private:
 	note_event_t events_[max_events];
 	std::atomic<int> num_events_;
 
-	int held_[max_held]; ///< held notes, most recent last
-	int num_held_;
-	float velocity_;
-	float phase_, freq_;
-	rvx::dsp::smoother_t pulse_, level_;
-	rvx::dsp::ar_env_t env_;
+	voice_t voices_[num_voices];
+	std::uint32_t clock_;
+	rvx::dsp::smoother_t cutoff_, res_, track_;
 };
 
 } // namespace rvx::buzz

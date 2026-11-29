@@ -5,33 +5,17 @@
  */
 #include "fuzz.h"
 
+RVX_DECLARE_EDITOR_SPEC(fuzz);
+
 namespace rvx::fuzz {
 
 namespace {
 
-const char* const labels[num_params] = { "DRIVE", "TONE", "LEVEL" };
-const float defaults[num_params] = { 0.5f, 0.6f, 0.7f };
+const float defaults[num_params] = { 0.5f, 0.6f, 0.7f, 1.f };
 
 constexpr std::uint32_t chunk_magic = 0x7A467652u; // 'RvFz'
-constexpr std::uint32_t chunk_version = 1;
+constexpr std::uint32_t chunk_version = 2;
 constexpr float bias = 0.25f; // asymmetry: even harmonics
-
-/** @brief Drive 0..1 to pre-gain in dB (0..40). */
-float drive_db(float v) { return 40.f * v; }
-/** @brief Tone 0..1 to cut-off in Hz (400 Hz..12 kHz, exponential). */
-float tone_hz(float v) { return 400.f * std::pow(30.f, v); }
-/** @brief Level 0..1 to output gain in dB (-40..+6). */
-float level_db(float v) { return -40.f + 46.f * v; }
-
-/** @brief Value without unit. */
-void format_number(int index, float v, char* out, std::size_t size) {
-	switch (index) {
-	case p_drive: std::snprintf(out, size, "%.1f", drive_db(v)); break;
-	case p_tone:  std::snprintf(out, size, "%.0f", tone_hz(v)); break;
-	case p_level: std::snprintf(out, size, "%.1f", level_db(v)); break;
-	default:	  out[0] = 0; break;
-	}
-}
 
 /** @brief Flushes tiny values so the filter state never goes denormal. */
 inline float flush(float x) { return std::fabs(x) < 1e-15f ? 0.f : x; }
@@ -52,9 +36,7 @@ fuzz_t::fuzz_t(audioMasterCallback master)
 	programsAreChunks();
 	setSampleRate(44100.f);
 
-	rvx::ui::editor_desc_t desc = { "FUZZ", "VST2 EFFECT", rvx::ui::theme_amber,
-		num_params, labels, defaults };
-	bridge_ = new rvx::vst2::editor_bridge_t(this, this, desc);
+	bridge_ = new rvx::vst2::editor_bridge_t(this, rvx_editor_spec_fuzz());
 	setEditor(bridge_);
 }
 
@@ -71,30 +53,25 @@ float fuzz_t::getParameter(VstInt32 index) {
 }
 
 void fuzz_t::getParameterName(VstInt32 index, char* text) {
-	static const char* const names[num_params] = { "Drive", "Tone", "Level" };
+	static const char* const names[num_params] = { "Drive", "Tone", "Level",
+		"Active" };
 	rvx::vst2::copy_string(text,
 		index >= 0 && index < num_params ? names[index] : "",
 		kVstMaxParamStrLen - 1);
 }
 
+/** @brief Unit of the current value, from the editor's format text. */
 void fuzz_t::getParameterLabel(VstInt32 index, char* label) {
-	static const char* const units[num_params] = { "dB", "Hz", "dB" };
-	rvx::vst2::copy_string(label,
-		index >= 0 && index < num_params ? units[index] : "",
-		kVstMaxParamStrLen - 1);
+	char display[kVstMaxParamStrLen];
+	rvx::vst2::param_texts(
+		rvx_editor_spec_fuzz(), index, getParameter(index), display, label);
 }
 
+/** @brief Value text from the editor's format function. */
 void fuzz_t::getParameterDisplay(VstInt32 index, char* text) {
-	char buf[32];
-	format_number(index, getParameter(index), buf, sizeof(buf));
-	rvx::vst2::copy_string(text, buf, kVstMaxParamStrLen - 1);
-}
-
-/** @brief Value text for the editor, with unit. */
-void fuzz_t::format_param(int index, float v, char* out, std::size_t size) {
-	char buf[32];
-	format_number(index, v, buf, sizeof(buf));
-	std::snprintf(out, size, "%s %s", buf, index == p_tone ? "Hz" : "dB");
+	char label[kVstMaxParamStrLen];
+	rvx::vst2::param_texts(
+		rvx_editor_spec_fuzz(), index, getParameter(index), text, label);
 }
 
 /** @brief Serializes the parameters into a small versioned struct. */
@@ -130,6 +107,7 @@ void fuzz_t::setSampleRate(float rate) {
 	drive_.reset(rate, params_[p_drive].load());
 	tone_.reset(rate, params_[p_tone].load());
 	level_.reset(rate, params_[p_level].load());
+	active_.reset(rate, params_[p_active].load() > 0.5f ? 1.f : 0.f, 15.f);
 }
 
 /** @brief Clears filter state when the plugin is switched on. */
@@ -170,6 +148,7 @@ template <class T> void fuzz_t::process(T** in, T** out, VstInt32 frames) {
 	drive_.target = params_[p_drive].load();
 	tone_.target = params_[p_tone].load();
 	level_.target = params_[p_level].load();
+	active_.target = params_[p_active].load() > 0.5f ? 1.f : 0.f;
 	const float sr = getSampleRate();
 	const float tb = std::tanh(bias);
 	for (VstInt32 n = 0; n < frames; n++) {
@@ -177,11 +156,18 @@ template <class T> void fuzz_t::process(T** in, T** out, VstInt32 frames) {
 		float fc = tone_hz(tone_.next());
 		float a = 1.f - std::exp(-2.f * rvx::dsp::pi * fc / sr);
 		float lvl = rvx::dsp::db_to_gain(level_db(level_.next()));
+		float act = active_.next();
+		if (act < 1e-4f && active_.target == 0.f) {
+			lp_[0] = lp_[1] = 0.f; // settled bypass: clean pass-through
+			for (int c = 0; c < 2; c++)
+				out[c][n] = in[c][n];
+			continue;
+		}
 		for (int c = 0; c < 2; c++) {
 			float x = (float)in[c][n];
 			float y = std::tanh(x * gain + bias) - tb;
 			lp_[c] = flush(lp_[c] + a * (y - lp_[c]));
-			out[c][n] = (T)(lp_[c] * lvl);
+			out[c][n] = (T)(x + (lp_[c] * lvl - x) * act);
 		}
 	}
 }

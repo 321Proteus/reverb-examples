@@ -7,13 +7,13 @@
 namespace rvx::vst2 {
 
 /** @brief Builds the editor and its fixed rectangle. */
-editor_bridge_t::editor_bridge_t(AudioEffectX* fx, param_display_t* display,
-	const rvx::ui::editor_desc_t& desc)
-	: AEffEditor(fx), fx_(fx), display_(display), editor_(desc, *this) {
+editor_bridge_t::editor_bridge_t(
+	AudioEffectX* fx, const rvx::ui::editor_spec_t& spec)
+	: AEffEditor(fx), fx_(fx), editor_(spec, *this) {
 	rect_.top = 0;
 	rect_.left = 0;
-	rect_.bottom = (short)rvx::ui::editor_t::height;
-	rect_.right = (short)rvx::ui::editor_t::width;
+	rect_.bottom = (short)editor_.height();
+	rect_.right = (short)editor_.width();
 }
 
 editor_bridge_t::~editor_bridge_t() { editor_.detach(); }
@@ -55,10 +55,5 @@ void editor_bridge_t::perform_edit(int index, float normalized) {
 }
 
 void editor_bridge_t::end_edit(int index) { fx_->endEdit(index); }
-
-void editor_bridge_t::format_value(
-	int index, float normalized, char* out, std::size_t size) {
-	display_->format_param(index, normalized, out, size);
-}
 
 } // namespace rvx::vst2
