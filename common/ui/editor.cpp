@@ -12,11 +12,12 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstring>
 
 namespace rvx::ui {
 
 namespace {
-constexpr int max_params = 8;
 float clamp01(float v) { return v < 0.f ? 0.f : (v > 1.f ? 1.f : v); }
 } // namespace
 
@@ -25,6 +26,8 @@ struct editor_t::impl_t final : detail::view_events_t, editor_state_t {
 	listener_t* listener;
 	int num_params;
 	float values[max_params] = {};
+	unsigned char cells[max_grid_rows][max_grid_cols] = {};
+	char texts[max_texts][max_text_len] = {};
 	float raw = 0.f; ///< unsnapped value of the knob being dragged
 	detail::native_view_t* view = nullptr;
 	int hover_ = -1;
@@ -37,6 +40,11 @@ struct editor_t::impl_t final : detail::view_events_t, editor_state_t {
 		  num_params(std::max(0, std::min(max_params, s.num_params))) {
 		for (int i = 0; i < num_params; ++i)
 			values[i] = clamp01(s.params[i].def);
+		for (int r = 0; r < max_grid_rows; ++r)
+			for (int c = 0; c < max_grid_cols; ++c)
+				cells[r][c] = (unsigned char)s.skin.default_cell(r, c);
+		for (int t = 0; t < max_texts; ++t)
+			std::snprintf(texts[t], max_text_len, "%s", s.skin.default_text(t));
 	}
 
 	// ---- editor_state_t
@@ -65,6 +73,16 @@ struct editor_t::impl_t final : detail::view_events_t, editor_state_t {
 	int active() const override { return active_; }
 	bool key_down(int note) const override {
 		return held_note >= 0 && note == held_note;
+	}
+	int cell(int row, int col) const override {
+		return in_grid(row, col) ? cells[row][col] : 0;
+	}
+	const char* text(int slot) const override {
+		return slot >= 0 && slot < max_texts ? texts[slot] : "";
+	}
+	static bool in_grid(int row, int col) {
+		return row >= 0 && row < max_grid_rows && col >= 0 &&
+			   col < max_grid_cols;
 	}
 
 	// ---- helpers
@@ -176,6 +194,13 @@ struct editor_t::impl_t final : detail::view_events_t, editor_state_t {
 			active_ = i;
 			play(c, x, y);
 			break;
+		case control_kind_t::grid:
+			for (int r = 0; r < c.rows; ++r)
+				for (int k = 0; k < c.cols; ++k)
+					if (widgets::grid_cell(c, r, k).contains(x, y))
+						listener->cell_clicked(r, k);
+			active_ = i;
+			break;
 		}
 		repaint();
 	}
@@ -276,6 +301,25 @@ void editor_t::set_param(int index, float normalized) {
 
 float editor_t::param(int index) const {
 	return index >= 0 && index < m->num_params ? m->values[index] : 0.f;
+}
+
+void editor_t::set_cell(int row, int col, int value) {
+	if (!impl_t::in_grid(row, col) || m->cells[row][col] == value) return;
+	m->cells[row][col] = (unsigned char)value;
+	m->repaint();
+}
+
+int editor_t::cell(int row, int col) const { return m->cell(row, col); }
+
+void editor_t::set_text(int slot, const char* text) {
+	if (slot < 0 || slot >= max_texts || !text) return;
+	if (std::strncmp(m->texts[slot], text, max_text_len - 1) == 0) return;
+	std::snprintf(m->texts[slot], max_text_len, "%s", text);
+	m->repaint();
+}
+
+void* editor_t::native_handle() const {
+	return m->view ? m->view->handle() : nullptr;
 }
 
 void editor_t::idle() {

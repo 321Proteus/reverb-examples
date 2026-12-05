@@ -10,7 +10,11 @@
  *
  *   host -> plugin   editor.set_param(i, normalized)
  *   plugin <- user   listener_t::begin_edit / perform_edit / end_edit,
- *                    listener_t::note_on / note_off (keyboard controls)
+ *                    listener_t::note_on / note_off (keyboard controls),
+ *                    listener_t::cell_clicked (grid controls)
+ *   host -> plugin   editor.set_cell(row, col, v), editor.set_text(slot, s)
+ *                    for state that is not a parameter (a step pattern, a
+ *                    tempo readout)
  *
  * The parent is an NSView* on macOS, an HWND on Windows and an X11 Window
  * (an XID cast to void* through uintptr_t) on Linux. All calls are made on
@@ -25,6 +29,13 @@ namespace rvx::ui {
 
 /** 0xRRGGBB */
 using rgb_t = std::uint32_t;
+
+/** Most parameters an editor shows (controls and read-only meters). */
+constexpr int max_params = 16;
+/** Size limits of the editor's cell grid (see control_kind_t::grid). */
+constexpr int max_grid_rows = 8, max_grid_cols = 32;
+/** Text slots (see editor_t::set_text) and their length with the NUL. */
+constexpr int max_texts = 4, max_text_len = 64;
 
 class canvas_t; // rvx/canvas.h
 
@@ -60,6 +71,8 @@ struct listener_t {
 	virtual void note_on(int key, float velocity) {}
 	/** A keyboard control key was released. */
 	virtual void note_off(int key) {}
+	/** A cell of a grid control was clicked. */
+	virtual void cell_clicked(int row, int col) {}
 };
 
 /** Axis-aligned rectangle in logical pixels. */
@@ -75,6 +88,7 @@ enum class control_kind_t {
 	selector, ///< row (or column) of `steps` segments; click picks one
 	toggle,	  ///< click flips between 0 and 1
 	keyboard, ///< piano keys; press/drag/release send note_on/note_off
+	grid,	  ///< rows x cols cells; a click sends cell_clicked
 };
 
 /** An interactive area of a skin. The editor does hit-testing and dragging. */
@@ -86,6 +100,8 @@ struct control_t {
 	int first_note =
 		48; ///< keyboard: MIDI note of the leftmost key (a C or an F)
 	int num_white = 15; ///< keyboard: number of white keys
+	int rows = 0;		///< grid: rows (at most max_grid_rows)
+	int cols = 0;		///< grid: columns (at most max_grid_cols)
 };
 
 /** What a skin needs to draw one frame. */
@@ -101,6 +117,10 @@ public:
 	virtual int active() const = 0;
 	/** True while `note` is held down on a keyboard control. */
 	virtual bool key_down(int note) const = 0;
+	/** Value of a grid cell (see editor_t::set_cell). */
+	virtual int cell(int row, int col) const { return 0; }
+	/** Text of a slot (see editor_t::set_text), never null. */
+	virtual const char* text(int slot) const { return ""; }
 
 protected:
 	~editor_state_t() = default;
@@ -122,13 +142,17 @@ public:
 	virtual const control_t& control(int index) const = 0;
 	/** Draws the whole editor. `c` takes logical coordinates. */
 	virtual void draw(canvas_t& c, const editor_state_t& s) const = 0;
+	/** Grid cell value until the host sets one (also used by the preview). */
+	virtual int default_cell(int row, int col) const { return 0; }
+	/** Text of a slot until the host sets one (also used by the preview). */
+	virtual const char* default_text(int slot) const { return ""; }
 };
 
 /** A plugin's editor: its parameters and skin (see RVX_EDITOR_SPEC). */
 struct editor_spec_t {
 	const char* name; ///< e.g. "fuzz"
 	const param_desc_t* params;
-	int num_params; ///< at most 8
+	int num_params; ///< at most max_params
 	const skin_t& skin;
 };
 
@@ -173,6 +197,15 @@ public:
 	/** Host-side parameter change (automation, preset load). */
 	void set_param(int index, float normalized);
 	float param(int index) const;
+
+	/** Host-side grid cell change; repaints when it differs. */
+	void set_cell(int row, int col, int value);
+	int cell(int row, int col) const;
+	/** Host-side text (truncated to max_text_len - 1 bytes). */
+	void set_text(int slot, const char* text);
+
+	/** The native child view (NSView*, HWND, X11 Window), or nullptr. */
+	void* native_handle() const;
 
 	/**
 	 * Periodic tick from the host's UI thread (VST2 effEditIdle, VST3 timer,

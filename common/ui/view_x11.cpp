@@ -30,6 +30,10 @@ struct x11_view_t final : native_view_t {
 	Time last_click = 0;
 	int click_x = 0, click_y = 0;
 
+	void* handle() const override {
+		return reinterpret_cast<void*>(static_cast<std::uintptr_t>(win));
+	}
+
 	~x11_view_t() override {
 		if (dpy) {
 			if (gc) XFreeGC(dpy, gc);

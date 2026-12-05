@@ -41,6 +41,12 @@ public:
 	bool key_down(int note) const override {
 		return note == 60 || note == 64 || note == 67;
 	}
+	int cell(int row, int col) const override {
+		return spec_.skin.default_cell(row, col);
+	}
+	const char* text(int slot) const override {
+		return spec_.skin.default_text(slot);
+	}
 
 private:
 	const editor_spec_t& spec_;

@@ -30,6 +30,8 @@ struct win_view_t final : native_view_t {
 	bool stale = true;
 	bool tracking = false;
 
+	void* handle() const override { return hwnd; }
+
 	~win_view_t() override {
 		if (hwnd) {
 			SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);

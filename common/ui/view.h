@@ -45,6 +45,8 @@ public:
 	virtual void idle() {}
 	/** Event fd, or -1. */
 	virtual int fd() const { return -1; }
+	/** The native child: NSView*, HWND or an X11 Window cast to void*. */
+	virtual void* handle() const = 0;
 };
 
 /** Backend factory: a width x height child of `parent`, or nullptr. */

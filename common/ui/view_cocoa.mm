@@ -49,6 +49,8 @@ struct cocoa_view_t final : native_view_t {
 		[view setNeedsDisplay:YES];
 	}
 
+	void* handle() const override { return view; }
+
 	void draw() {
 		NSWindow* win = [view window];
 		const int sc = (win && [win backingScaleFactor] >= 1.5) ? 2 : 1;

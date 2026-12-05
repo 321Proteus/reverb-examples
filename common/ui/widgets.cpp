@@ -57,6 +57,13 @@ rect_t selector_segment(const control_t& c, int steps, int i) {
 		c.bounds.h };
 }
 
+rect_t grid_cell(const control_t& c, int row, int col) {
+	const float cw = c.bounds.w / static_cast<float>(std::max(1, c.cols));
+	const float rh = c.bounds.h / static_cast<float>(std::max(1, c.rows));
+	return { c.bounds.x + cw * static_cast<float>(col),
+		c.bounds.y + rh * static_cast<float>(row), cw, rh };
+}
+
 int keyboard_keys(const control_t& c, key_t* out, int max) {
 	const int nw = std::max(0, c.num_white);
 	const float ww = nw ? c.bounds.w / static_cast<float>(nw) : 0.f;
