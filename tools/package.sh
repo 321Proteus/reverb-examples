@@ -49,7 +49,7 @@ copy_set() {
     [ -d "$src" ] || { echo "missing $src (build first, with RVX_STRIPPED_COPIES=ON)" >&2; exit 1; }
     mkdir -p "$dest"
     local fmt
-    for fmt in vst2 vst3 clap; do
+    for fmt in vst2 vst3 clap lv2; do
         cp -R "$src/$fmt" "$dest/"
     done
 }
