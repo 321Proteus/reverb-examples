@@ -1,0 +1,335 @@
+# Thump and Thump Mono: a drum machine with a 16-step pattern that follows
+# the host transport. Port indices match thump_ports.h; the two plugins
+# differ only in their outputs.
+@prefix atom:   <http://lv2plug.in/ns/ext/atom#> .
+@prefix doap:   <http://usefulinc.com/ns/doap#> .
+@prefix foaf:   <http://xmlns.com/foaf/0.1/> .
+@prefix log:    <http://lv2plug.in/ns/ext/log#> .
+@prefix lv2:    <http://lv2plug.in/ns/lv2core#> .
+@prefix midi:   <http://lv2plug.in/ns/ext/midi#> .
+@prefix opts:   <http://lv2plug.in/ns/ext/options#> .
+@prefix param:  <http://lv2plug.in/ns/ext/parameters#> .
+@prefix patch:  <http://lv2plug.in/ns/ext/patch#> .
+@prefix pg:     <http://lv2plug.in/ns/ext/port-groups#> .
+@prefix pprops: <http://lv2plug.in/ns/ext/port-props#> .
+@prefix rdf:    <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs:   <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix rsz:    <http://lv2plug.in/ns/ext/resize-port#> .
+@prefix state:  <http://lv2plug.in/ns/ext/state#> .
+@prefix thump:  <https://github.com/321Proteus/reverb-examples/lv2/thump#> .
+@prefix time:   <http://lv2plug.in/ns/ext/time#> .
+@prefix ui:     <http://lv2plug.in/ns/extensions/ui#> .
+@prefix units:  <http://lv2plug.in/ns/extensions/units#> .
+@prefix urid:   <http://lv2plug.in/ns/ext/urid#> .
+@prefix work:   <http://lv2plug.in/ns/ext/worker#> .
+
+<https://github.com/321Proteus/reverb-examples>
+	a doap:Project ;
+	doap:name "REverb Examples" ;
+	doap:homepage <https://github.com/321Proteus/reverb-examples> ;
+	doap:maintainer [
+		a foaf:Person ;
+		foaf:name "REverb Examples"
+	] .
+
+thump:pattern
+	a lv2:Parameter ;
+	rdfs:label "Pattern" ;
+	rdfs:comment "16 steps of 4 drums (kick, snare, clap, hat), one byte each: 0 off, 1 hit, 2 accent." ;
+	rdfs:range atom:Chunk .
+
+thump:patternName
+	a lv2:Parameter ;
+	rdfs:label "Pattern name" ;
+	rdfs:range atom:String .
+
+thump:out
+	a pg:OutputGroup ,
+		pg:StereoGroup ;
+	lv2:symbol "out" ;
+	rdfs:label "Output" .
+
+<https://github.com/321Proteus/reverb-examples/lv2/thump>
+	a lv2:Plugin ,
+		lv2:InstrumentPlugin ;
+	doap:name "Thump" ;
+	doap:license <https://spdx.org/licenses/GPL-3.0-or-later> ;
+	lv2:project <https://github.com/321Proteus/reverb-examples> ;
+	rdfs:comment "Drum machine: four synthesized drums played by MIDI notes and by a 16-step pattern that follows the host transport." ;
+	lv2:minorVersion 2 ;
+	lv2:microVersion 0 ;
+	lv2:requiredFeature urid:map ,
+		work:schedule ;
+	lv2:optionalFeature urid:unmap ,
+		log:log ,
+		opts:options ,
+		lv2:hardRTCapable ;
+	lv2:extensionData state:interface ,
+		work:interface ,
+		opts:interface ;
+	opts:supportedOption param:sampleRate ;
+	ui:ui thump:ui ;
+	patch:writable thump:pattern ;
+	patch:readable thump:patternName ;
+	pg:mainOutput thump:out ;
+	lv2:port [
+		a lv2:InputPort ,
+			atom:AtomPort ;
+		atom:bufferType atom:Sequence ;
+		atom:supports midi:MidiEvent ,
+			time:Position ,
+			patch:Message ;
+		lv2:designation lv2:control ;
+		rsz:minimumSize 4096 ;
+		lv2:index 0 ;
+		lv2:symbol "control" ;
+		lv2:name "Control"
+	] , [
+		a lv2:OutputPort ,
+			atom:AtomPort ;
+		atom:bufferType atom:Sequence ;
+		atom:supports patch:Message ;
+		lv2:designation lv2:control ;
+		rsz:minimumSize 4096 ;
+		lv2:index 1 ;
+		lv2:symbol "notify" ;
+		lv2:name "Notify"
+	] , [
+		a lv2:InputPort ,
+			lv2:ControlPort ;
+		lv2:index 2 ;
+		lv2:symbol "kit" ;
+		lv2:name "Kit" ;
+		rdfs:comment "Changing it renders the kit again, on the worker." ;
+		lv2:default 0 ;
+		lv2:minimum 0 ;
+		lv2:maximum 2 ;
+		lv2:portProperty lv2:integer ,
+			lv2:enumeration ;
+		lv2:scalePoint [
+			rdfs:label "Analog" ;
+			rdf:value 0
+		] , [
+			rdfs:label "Crunch" ;
+			rdf:value 1
+		] , [
+			rdfs:label "Metal" ;
+			rdf:value 2
+		]
+	] , [
+		a lv2:InputPort ,
+			lv2:ControlPort ;
+		lv2:index 3 ;
+		lv2:symbol "tune" ;
+		lv2:name "Tune" ;
+		lv2:default 0 ;
+		lv2:minimum -12 ;
+		lv2:maximum 12 ;
+		lv2:portProperty lv2:integer ;
+		units:unit units:semitone12TET
+	] , [
+		a lv2:InputPort ,
+			lv2:ControlPort ;
+		lv2:index 4 ;
+		lv2:symbol "decay" ;
+		lv2:name "Decay" ;
+		lv2:default 1.0 ;
+		lv2:minimum 0.25 ;
+		lv2:maximum 2.0 ;
+		lv2:portProperty pprops:logarithmic ;
+		units:unit units:coef
+	] , [
+		a lv2:InputPort ,
+			lv2:ControlPort ;
+		lv2:index 5 ;
+		lv2:symbol "swing" ;
+		lv2:name "Swing" ;
+		lv2:default 20.0 ;
+		lv2:minimum 0.0 ;
+		lv2:maximum 60.0 ;
+		units:unit units:pc
+	] , [
+		a lv2:InputPort ,
+			lv2:ControlPort ;
+		lv2:index 6 ;
+		lv2:symbol "sequencer" ;
+		lv2:name "Sequencer" ;
+		rdfs:comment "Play the pattern while the host transport rolls." ;
+		lv2:default 1 ;
+		lv2:minimum 0 ;
+		lv2:maximum 1 ;
+		lv2:portProperty lv2:toggled
+	] , [
+		a lv2:InputPort ,
+			lv2:ControlPort ;
+		lv2:index 7 ;
+		lv2:symbol "level" ;
+		lv2:name "Level" ;
+		lv2:default -6.0 ;
+		lv2:minimum -24.0 ;
+		lv2:maximum 6.0 ;
+		units:unit units:db
+	] , [
+		a lv2:OutputPort ,
+			lv2:ControlPort ;
+		lv2:index 8 ;
+		lv2:symbol "step" ;
+		lv2:name "Step" ;
+		rdfs:comment "The step playing, -1 when the transport is stopped." ;
+		lv2:minimum -1 ;
+		lv2:maximum 15 ;
+		lv2:portProperty lv2:integer
+	] , [
+		a lv2:OutputPort ,
+			lv2:AudioPort ;
+		lv2:index 9 ;
+		lv2:symbol "out_l" ;
+		lv2:name "Left out" ;
+		pg:group thump:out ;
+		lv2:designation pg:left
+	] , [
+		a lv2:OutputPort ,
+			lv2:AudioPort ;
+		lv2:index 10 ;
+		lv2:symbol "out_r" ;
+		lv2:name "Right out" ;
+		pg:group thump:out ;
+		lv2:designation pg:right
+	] .
+
+<https://github.com/321Proteus/reverb-examples/lv2/thump-mono>
+	a lv2:Plugin ,
+		lv2:InstrumentPlugin ;
+	doap:name "Thump Mono" ;
+	doap:license <https://spdx.org/licenses/GPL-3.0-or-later> ;
+	lv2:project <https://github.com/321Proteus/reverb-examples> ;
+	rdfs:comment "Thump with one mono output." ;
+	lv2:minorVersion 2 ;
+	lv2:microVersion 0 ;
+	lv2:requiredFeature urid:map ,
+		work:schedule ;
+	lv2:optionalFeature urid:unmap ,
+		log:log ,
+		opts:options ,
+		lv2:hardRTCapable ;
+	lv2:extensionData state:interface ,
+		work:interface ,
+		opts:interface ;
+	opts:supportedOption param:sampleRate ;
+	ui:ui thump:ui ;
+	patch:writable thump:pattern ;
+	patch:readable thump:patternName ;
+	lv2:port [
+		a lv2:InputPort ,
+			atom:AtomPort ;
+		atom:bufferType atom:Sequence ;
+		atom:supports midi:MidiEvent ,
+			time:Position ,
+			patch:Message ;
+		lv2:designation lv2:control ;
+		rsz:minimumSize 4096 ;
+		lv2:index 0 ;
+		lv2:symbol "control" ;
+		lv2:name "Control"
+	] , [
+		a lv2:OutputPort ,
+			atom:AtomPort ;
+		atom:bufferType atom:Sequence ;
+		atom:supports patch:Message ;
+		lv2:designation lv2:control ;
+		rsz:minimumSize 4096 ;
+		lv2:index 1 ;
+		lv2:symbol "notify" ;
+		lv2:name "Notify"
+	] , [
+		a lv2:InputPort ,
+			lv2:ControlPort ;
+		lv2:index 2 ;
+		lv2:symbol "kit" ;
+		lv2:name "Kit" ;
+		rdfs:comment "Changing it renders the kit again, on the worker." ;
+		lv2:default 0 ;
+		lv2:minimum 0 ;
+		lv2:maximum 2 ;
+		lv2:portProperty lv2:integer ,
+			lv2:enumeration ;
+		lv2:scalePoint [
+			rdfs:label "Analog" ;
+			rdf:value 0
+		] , [
+			rdfs:label "Crunch" ;
+			rdf:value 1
+		] , [
+			rdfs:label "Metal" ;
+			rdf:value 2
+		]
+	] , [
+		a lv2:InputPort ,
+			lv2:ControlPort ;
+		lv2:index 3 ;
+		lv2:symbol "tune" ;
+		lv2:name "Tune" ;
+		lv2:default 0 ;
+		lv2:minimum -12 ;
+		lv2:maximum 12 ;
+		lv2:portProperty lv2:integer ;
+		units:unit units:semitone12TET
+	] , [
+		a lv2:InputPort ,
+			lv2:ControlPort ;
+		lv2:index 4 ;
+		lv2:symbol "decay" ;
+		lv2:name "Decay" ;
+		lv2:default 1.0 ;
+		lv2:minimum 0.25 ;
+		lv2:maximum 2.0 ;
+		lv2:portProperty pprops:logarithmic ;
+		units:unit units:coef
+	] , [
+		a lv2:InputPort ,
+			lv2:ControlPort ;
+		lv2:index 5 ;
+		lv2:symbol "swing" ;
+		lv2:name "Swing" ;
+		lv2:default 20.0 ;
+		lv2:minimum 0.0 ;
+		lv2:maximum 60.0 ;
+		units:unit units:pc
+	] , [
+		a lv2:InputPort ,
+			lv2:ControlPort ;
+		lv2:index 6 ;
+		lv2:symbol "sequencer" ;
+		lv2:name "Sequencer" ;
+		rdfs:comment "Play the pattern while the host transport rolls." ;
+		lv2:default 1 ;
+		lv2:minimum 0 ;
+		lv2:maximum 1 ;
+		lv2:portProperty lv2:toggled
+	] , [
+		a lv2:InputPort ,
+			lv2:ControlPort ;
+		lv2:index 7 ;
+		lv2:symbol "level" ;
+		lv2:name "Level" ;
+		lv2:default -6.0 ;
+		lv2:minimum -24.0 ;
+		lv2:maximum 6.0 ;
+		units:unit units:db
+	] , [
+		a lv2:OutputPort ,
+			lv2:ControlPort ;
+		lv2:index 8 ;
+		lv2:symbol "step" ;
+		lv2:name "Step" ;
+		rdfs:comment "The step playing, -1 when the transport is stopped." ;
+		lv2:minimum -1 ;
+		lv2:maximum 15 ;
+		lv2:portProperty lv2:integer
+	] , [
+		a lv2:OutputPort ,
+			lv2:AudioPort ;
+		lv2:index 9 ;
+		lv2:symbol "out" ;
+		lv2:name "Out"
+	] .

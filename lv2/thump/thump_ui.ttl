@@ -1,0 +1,35 @@
+# Thump's editor, shared by Thump and Thump Mono (their controls have the same
+# indices). Its class and binary are in manifest.ttl.
+@prefix atom:   <http://lv2plug.in/ns/ext/atom#> .
+@prefix lv2:    <http://lv2plug.in/ns/lv2core#> .
+@prefix rdfs:   <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix thump:  <https://github.com/321Proteus/reverb-examples/lv2/thump#> .
+@prefix ui:     <http://lv2plug.in/ns/extensions/ui#> .
+@prefix urid:   <http://lv2plug.in/ns/ext/urid#> .
+
+thump:ui
+	rdfs:label "Thump" ;
+	lv2:requiredFeature ui:parent ,
+		ui:idleInterface ,
+		urid:map ;
+	lv2:optionalFeature ui:resize ,
+		ui:touch ,
+		ui:noUserResize ;
+	lv2:extensionData ui:idleInterface ;
+	ui:portNotification [
+		ui:plugin <https://github.com/321Proteus/reverb-examples/lv2/thump> ;
+		lv2:symbol "step" ;
+		ui:protocol ui:floatProtocol
+	] , [
+		ui:plugin <https://github.com/321Proteus/reverb-examples/lv2/thump> ;
+		lv2:symbol "notify" ;
+		ui:protocol atom:eventTransfer
+	] , [
+		ui:plugin <https://github.com/321Proteus/reverb-examples/lv2/thump-mono> ;
+		lv2:symbol "step" ;
+		ui:protocol ui:floatProtocol
+	] , [
+		ui:plugin <https://github.com/321Proteus/reverb-examples/lv2/thump-mono> ;
+		lv2:symbol "notify" ;
+		ui:protocol atom:eventTransfer
+	] .

@@ -1,0 +1,31 @@
+# Pump's editor: the shared rvx editor with Pump's skin, in its own binary.
+# Its class and binary are in manifest.ttl (they differ per platform).
+@prefix atom:   <http://lv2plug.in/ns/ext/atom#> .
+@prefix lv2:    <http://lv2plug.in/ns/lv2core#> .
+@prefix pump:   <https://github.com/321Proteus/reverb-examples/lv2/pump#> .
+@prefix rdfs:   <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix ui:     <http://lv2plug.in/ns/extensions/ui#> .
+@prefix urid:   <http://lv2plug.in/ns/ext/urid#> .
+
+pump:ui
+	rdfs:label "Pump" ;
+	lv2:requiredFeature ui:parent ,
+		ui:idleInterface ,
+		urid:map ;
+	lv2:optionalFeature ui:resize ,
+		ui:touch ,
+		ui:noUserResize ;
+	lv2:extensionData ui:idleInterface ;
+	ui:portNotification [
+		ui:plugin <https://github.com/321Proteus/reverb-examples/lv2/pump> ;
+		lv2:symbol "reduction" ;
+		ui:protocol ui:floatProtocol
+	] , [
+		ui:plugin <https://github.com/321Proteus/reverb-examples/lv2/pump> ;
+		lv2:symbol "level" ;
+		ui:protocol ui:floatProtocol
+	] , [
+		ui:plugin <https://github.com/321Proteus/reverb-examples/lv2/pump> ;
+		lv2:symbol "notify" ;
+		ui:protocol atom:eventTransfer
+	] .

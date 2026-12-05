@@ -38,6 +38,9 @@ int keyboard_keys(const control_t& c, key_t* out, int max);
 /** Note under (x, y) (black keys win), or -1; velocity from the y position. */
 int keyboard_note_at(const control_t& c, float x, float y, float* velocity);
 
+/** Rectangle of cell (row, col) of a grid control: the bounds split evenly. */
+rect_t grid_cell(const control_t& c, int row, int col);
+
 /** Draws a keyboard control with the given colours; held keys use `down`. */
 void keyboard(canvas_t& cv, const control_t& c, const editor_state_t& s,
 	rgb_t white, rgb_t black, rgb_t down, rgb_t outline);

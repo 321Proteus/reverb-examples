@@ -1,0 +1,315 @@
+# Pump: stereo compressor with a noise gate, a sidechain input, lookahead and
+# a tempo-synced release. Port indices match pump_ports.h.
+@prefix atom:   <http://lv2plug.in/ns/ext/atom#> .
+@prefix bufsz:  <http://lv2plug.in/ns/ext/buf-size#> .
+@prefix doap:   <http://usefulinc.com/ns/doap#> .
+@prefix foaf:   <http://xmlns.com/foaf/0.1/> .
+@prefix log:    <http://lv2plug.in/ns/ext/log#> .
+@prefix lv2:    <http://lv2plug.in/ns/lv2core#> .
+@prefix opts:   <http://lv2plug.in/ns/ext/options#> .
+@prefix param:  <http://lv2plug.in/ns/ext/parameters#> .
+@prefix patch:  <http://lv2plug.in/ns/ext/patch#> .
+@prefix pg:     <http://lv2plug.in/ns/ext/port-groups#> .
+@prefix pprops: <http://lv2plug.in/ns/ext/port-props#> .
+@prefix pump:   <https://github.com/321Proteus/reverb-examples/lv2/pump#> .
+@prefix rdf:    <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs:   <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix rsz:    <http://lv2plug.in/ns/ext/resize-port#> .
+@prefix time:   <http://lv2plug.in/ns/ext/time#> .
+@prefix ui:     <http://lv2plug.in/ns/extensions/ui#> .
+@prefix units:  <http://lv2plug.in/ns/extensions/units#> .
+@prefix urid:   <http://lv2plug.in/ns/ext/urid#> .
+
+<https://github.com/321Proteus/reverb-examples>
+	a doap:Project ;
+	doap:name "REverb Examples" ;
+	doap:homepage <https://github.com/321Proteus/reverb-examples> ;
+	doap:maintainer [
+		a foaf:Person ;
+		foaf:name "REverb Examples"
+	] .
+
+pump:main_in
+	a pg:InputGroup ,
+		pg:StereoGroup ;
+	lv2:symbol "main_in" ;
+	rdfs:label "Main input" .
+
+pump:side_in
+	a pg:InputGroup ,
+		pg:StereoGroup ;
+	lv2:symbol "side_in" ;
+	rdfs:label "Sidechain input" ;
+	pg:sideChainOf pump:main_in .
+
+pump:main_out
+	a pg:OutputGroup ,
+		pg:StereoGroup ;
+	lv2:symbol "main_out" ;
+	rdfs:label "Main output" ;
+	pg:source pump:main_in .
+
+pump:releaseTime
+	a lv2:Parameter ;
+	rdfs:label "Release time" ;
+	rdfs:range atom:Float ;
+	units:unit units:ms .
+
+pump:tempo
+	a lv2:Parameter ;
+	rdfs:label "Tempo" ;
+	rdfs:range atom:Float ;
+	units:unit units:bpm .
+
+<https://github.com/321Proteus/reverb-examples/lv2/pump>
+	a lv2:Plugin ,
+		lv2:CompressorPlugin ;
+	doap:name "Pump" ;
+	doap:license <https://spdx.org/licenses/GPL-3.0-or-later> ;
+	lv2:project <https://github.com/321Proteus/reverb-examples> ;
+	rdfs:comment "Stereo compressor with a noise gate, a sidechain key input, lookahead and a release that can follow the host tempo." ;
+	lv2:minorVersion 2 ;
+	lv2:microVersion 0 ;
+	lv2:requiredFeature urid:map ,
+		opts:options ,
+		bufsz:boundedBlockLength ;
+	lv2:optionalFeature log:log ,
+		lv2:hardRTCapable ;
+	lv2:extensionData opts:interface ;
+	opts:requiredOption bufsz:maxBlockLength ;
+	opts:supportedOption param:sampleRate ;
+	pg:mainInput pump:main_in ;
+	pg:mainOutput pump:main_out ;
+	ui:ui pump:ui ;
+	patch:readable pump:releaseTime ,
+		pump:tempo ;
+	lv2:port [
+		a lv2:InputPort ,
+			lv2:AudioPort ;
+		lv2:index 0 ;
+		lv2:symbol "in_l" ;
+		lv2:name "Left in" ;
+		pg:group pump:main_in ;
+		lv2:designation pg:left
+	] , [
+		a lv2:InputPort ,
+			lv2:AudioPort ;
+		lv2:index 1 ;
+		lv2:symbol "in_r" ;
+		lv2:name "Right in" ;
+		pg:group pump:main_in ;
+		lv2:designation pg:right
+	] , [
+		a lv2:InputPort ,
+			lv2:AudioPort ;
+		lv2:index 2 ;
+		lv2:symbol "side_l" ;
+		lv2:name "Sidechain left" ;
+		lv2:portProperty lv2:isSideChain ,
+			lv2:connectionOptional ;
+		pg:group pump:side_in ;
+		lv2:designation pg:left
+	] , [
+		a lv2:InputPort ,
+			lv2:AudioPort ;
+		lv2:index 3 ;
+		lv2:symbol "side_r" ;
+		lv2:name "Sidechain right" ;
+		lv2:portProperty lv2:isSideChain ,
+			lv2:connectionOptional ;
+		pg:group pump:side_in ;
+		lv2:designation pg:right
+	] , [
+		a lv2:OutputPort ,
+			lv2:AudioPort ;
+		lv2:index 4 ;
+		lv2:symbol "out_l" ;
+		lv2:name "Left out" ;
+		pg:group pump:main_out ;
+		lv2:designation pg:left
+	] , [
+		a lv2:OutputPort ,
+			lv2:AudioPort ;
+		lv2:index 5 ;
+		lv2:symbol "out_r" ;
+		lv2:name "Right out" ;
+		pg:group pump:main_out ;
+		lv2:designation pg:right
+	] , [
+		a lv2:InputPort ,
+			atom:AtomPort ;
+		atom:bufferType atom:Sequence ;
+		atom:supports time:Position ,
+			patch:Message ;
+		lv2:designation lv2:control ;
+		lv2:index 6 ;
+		lv2:symbol "control" ;
+		lv2:name "Control"
+	] , [
+		a lv2:OutputPort ,
+			atom:AtomPort ;
+		atom:bufferType atom:Sequence ;
+		atom:supports patch:Message ;
+		lv2:designation lv2:control ;
+		rsz:minimumSize 1024 ;
+		lv2:index 7 ;
+		lv2:symbol "notify" ;
+		lv2:name "Notify"
+	] , [
+		a lv2:InputPort ,
+			lv2:ControlPort ;
+		lv2:index 8 ;
+		lv2:symbol "threshold" ;
+		lv2:name "Threshold" ;
+		lv2:default -20.0 ;
+		lv2:minimum -60.0 ;
+		lv2:maximum 0.0 ;
+		units:unit units:db
+	] , [
+		a lv2:InputPort ,
+			lv2:ControlPort ;
+		lv2:index 9 ;
+		lv2:symbol "ratio" ;
+		lv2:name "Ratio" ;
+		lv2:default 4.0 ;
+		lv2:minimum 1.0 ;
+		lv2:maximum 20.0 ;
+		lv2:portProperty pprops:logarithmic
+	] , [
+		a lv2:InputPort ,
+			lv2:ControlPort ;
+		lv2:index 10 ;
+		lv2:symbol "attack" ;
+		lv2:name "Attack" ;
+		lv2:default 5.0 ;
+		lv2:minimum 0.1 ;
+		lv2:maximum 100.0 ;
+		lv2:portProperty pprops:logarithmic ;
+		units:unit units:ms
+	] , [
+		a lv2:InputPort ,
+			lv2:ControlPort ;
+		lv2:index 11 ;
+		lv2:symbol "release" ;
+		lv2:name "Release" ;
+		rdfs:comment "Release time when Sync is Free." ;
+		lv2:default 150.0 ;
+		lv2:minimum 10.0 ;
+		lv2:maximum 2000.0 ;
+		lv2:portProperty pprops:logarithmic ;
+		units:unit units:ms
+	] , [
+		a lv2:InputPort ,
+			lv2:ControlPort ;
+		lv2:index 12 ;
+		lv2:symbol "sync" ;
+		lv2:name "Release sync" ;
+		rdfs:comment "Release time as a note length at the host tempo (time:Position)." ;
+		lv2:default 0 ;
+		lv2:minimum 0 ;
+		lv2:maximum 4 ;
+		lv2:portProperty lv2:integer ,
+			lv2:enumeration ;
+		lv2:scalePoint [
+			rdfs:label "Free" ;
+			rdf:value 0
+		] , [
+			rdfs:label "1/16" ;
+			rdf:value 1
+		] , [
+			rdfs:label "1/8" ;
+			rdf:value 2
+		] , [
+			rdfs:label "1/4" ;
+			rdf:value 3
+		] , [
+			rdfs:label "1/2" ;
+			rdf:value 4
+		]
+	] , [
+		a lv2:InputPort ,
+			lv2:ControlPort ;
+		lv2:index 13 ;
+		lv2:symbol "gate" ;
+		lv2:name "Gate threshold" ;
+		lv2:default -70.0 ;
+		lv2:minimum -90.0 ;
+		lv2:maximum -20.0 ;
+		lv2:scalePoint [
+			rdfs:label "Off" ;
+			rdf:value -90.0
+		] ;
+		units:unit units:db
+	] , [
+		a lv2:InputPort ,
+			lv2:ControlPort ;
+		lv2:index 14 ;
+		lv2:symbol "sidechain" ;
+		lv2:name "Sidechain key" ;
+		rdfs:comment "Detect on the sidechain input instead of the main input." ;
+		lv2:default 0 ;
+		lv2:minimum 0 ;
+		lv2:maximum 1 ;
+		lv2:portProperty lv2:toggled
+	] , [
+		a lv2:InputPort ,
+			lv2:ControlPort ;
+		lv2:index 15 ;
+		lv2:symbol "makeup" ;
+		lv2:name "Makeup gain" ;
+		lv2:default 0.0 ;
+		lv2:minimum 0.0 ;
+		lv2:maximum 24.0 ;
+		units:unit units:db
+	] , [
+		a lv2:InputPort ,
+			lv2:ControlPort ;
+		lv2:index 16 ;
+		lv2:symbol "lookahead" ;
+		lv2:name "Lookahead" ;
+		lv2:default 2 ;
+		lv2:minimum 0 ;
+		lv2:maximum 5 ;
+		lv2:portProperty lv2:integer ;
+		units:unit units:ms
+	] , [
+		a lv2:OutputPort ,
+			lv2:ControlPort ;
+		lv2:index 17 ;
+		lv2:symbol "reduction" ;
+		lv2:name "Gain reduction" ;
+		lv2:minimum 0.0 ;
+		lv2:maximum 24.0 ;
+		units:unit units:db
+	] , [
+		a lv2:OutputPort ,
+			lv2:ControlPort ;
+		lv2:index 18 ;
+		lv2:symbol "level" ;
+		lv2:name "Output level" ;
+		lv2:minimum -60.0 ;
+		lv2:maximum 6.0 ;
+		units:unit units:db
+	] , [
+		a lv2:OutputPort ,
+			lv2:ControlPort ;
+		lv2:index 19 ;
+		lv2:symbol "latency" ;
+		lv2:name "Latency" ;
+		lv2:designation lv2:latency ;
+		lv2:portProperty lv2:reportsLatency ,
+			lv2:integer ;
+		lv2:minimum 0 ;
+		lv2:maximum 960 ;
+		units:unit units:frame
+	] , [
+		a lv2:OutputPort ,
+			lv2:CVPort ;
+		lv2:index 20 ;
+		lv2:symbol "envelope" ;
+		lv2:name "Gain envelope" ;
+		rdfs:comment "The gain the compressor and the gate apply, 0 to 1, before makeup." ;
+		lv2:minimum 0.0 ;
+		lv2:maximum 1.0 ;
+		lv2:portProperty lv2:connectionOptional
+	] .

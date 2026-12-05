@@ -50,6 +50,28 @@ function(rvx_exports format out_var)
     set(${out_var} ${syms} PARENT_SCOPE)
 endfunction()
 
+# Exports only the given C symbols from <target>: an exported-symbols list
+# (macOS), a .def file (Windows, NAME=OTHER aliases allowed) or a version
+# script (Linux, which also links with --no-undefined).
+function(rvx_limit_exports target)
+    set(syms ${ARGN})
+    set(gen "${CMAKE_CURRENT_BINARY_DIR}/${target}_exports")
+    if(APPLE)
+        list(TRANSFORM syms PREPEND "_")    # Mach-O C symbols carry a leading underscore
+        list(JOIN syms "\n" text)
+        file(WRITE "${gen}.txt" "${text}\n")
+        target_link_options(${target} PRIVATE "LINKER:-exported_symbols_list,${gen}.txt")
+    elseif(WIN32)
+        list(JOIN syms "\n    " text)
+        file(WRITE "${gen}.def" "EXPORTS\n    ${text}\n")
+        target_sources(${target} PRIVATE "${gen}.def")
+    else()
+        list(JOIN syms "; " text)
+        file(WRITE "${gen}.map" "{\n    global: ${text};\n    local: *;\n};\n")
+        target_link_options(${target} PRIVATE "LINKER:--version-script=${gen}.map" "LINKER:--no-undefined")
+    endif()
+endfunction()
+
 function(rvx_add_plugin target)
     cmake_parse_arguments(P "" "FORMAT;NAME;BUNDLE_ID;SKIN" "SOURCES" ${ARGN})
     if(NOT P_NAME)
@@ -74,6 +96,7 @@ function(rvx_add_plugin target)
         VISIBILITY_INLINES_HIDDEN ON)
 
     rvx_exports(${P_FORMAT} syms)
+    rvx_limit_exports(${target} ${syms})
     set(gen "${CMAKE_CURRENT_BINARY_DIR}/${target}_exports")
 
     if(APPLE)
@@ -85,15 +108,11 @@ function(rvx_add_plugin target)
         set(RVX_BUNDLE_ID "${P_BUNDLE_ID}")
         set(RVX_NAME "${P_NAME}")
         configure_file("${PROJECT_SOURCE_DIR}/cmake/Info.plist.in" "${gen}.plist" @ONLY)
-        list(TRANSFORM syms PREPEND "_")    # Mach-O C symbols carry a leading underscore
-        list(JOIN syms "\n" text)
-        file(WRITE "${gen}.txt" "${text}\n")
         set_target_properties(${target} PROPERTIES
             BUNDLE TRUE
             BUNDLE_EXTENSION ${ext}
             MACOSX_BUNDLE_INFO_PLIST "${gen}.plist"
             LIBRARY_OUTPUT_DIRECTORY "${RVX_OUT_DIR}/${P_FORMAT}")
-        target_link_options(${target} PRIVATE "LINKER:-exported_symbols_list,${gen}.txt")
         target_link_libraries(${target} PRIVATE "-framework CoreFoundation")
         # The linker only ad-hoc signs the arm64 slice, and not the bundle;
         # sign the whole bundle (both slices + Info.plist) so it verifies
@@ -101,9 +120,6 @@ function(rvx_add_plugin target)
             COMMAND codesign --force --sign - "$<TARGET_BUNDLE_DIR:${target}>"
             VERBATIM)
     elseif(WIN32)
-        list(JOIN syms "\n    " text)
-        file(WRITE "${gen}.def" "EXPORTS\n    ${text}\n")
-        target_sources(${target} PRIVATE "${gen}.def")
         if(P_FORMAT STREQUAL "vst2")
             set_target_properties(${target} PROPERTIES SUFFIX ".dll"
                 LIBRARY_OUTPUT_DIRECTORY "${RVX_OUT_DIR}/vst2")
@@ -115,9 +131,6 @@ function(rvx_add_plugin target)
                 LIBRARY_OUTPUT_DIRECTORY "${RVX_OUT_DIR}/clap")
         endif()
     else()
-        list(JOIN syms "; " text)
-        file(WRITE "${gen}.map" "{\n    global: ${text};\n    local: *;\n};\n")
-        target_link_options(${target} PRIVATE "LINKER:--version-script=${gen}.map" "LINKER:--no-undefined")
         if(P_FORMAT STREQUAL "vst2")
             set_target_properties(${target} PROPERTIES SUFFIX ".so"
                 LIBRARY_OUTPUT_DIRECTORY "${RVX_OUT_DIR}/vst2")
@@ -221,5 +234,7 @@ function(rvx_add_preview)
     configure_file("${gen}.in" "${gen}" COPYONLY)
     add_executable(rvx_ui_preview "${PROJECT_SOURCE_DIR}/common/ui/preview.cpp" "${gen}" ${files})
     target_link_libraries(rvx_ui_preview PRIVATE rvx_ui rvx_dsp)
+    get_property(dirs GLOBAL PROPERTY RVX_SKIN_INCLUDES)
+    target_include_directories(rvx_ui_preview PRIVATE ${dirs})
     rvx_enable_warnings(rvx_ui_preview)
 endfunction()
